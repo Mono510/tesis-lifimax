@@ -105,8 +105,39 @@ def verificar() -> pd.DataFrame:
     v[columnas].to_csv(RESULTS / "verificacion_registros.csv", index=False)
     resumen = resumir(v)
     (RESULTS / "verificacion_resumen.txt").write_text(resumen, encoding="utf-8")
+    (RESULTS / "tabla_verificacion.tex").write_text(tabla_latex(v), encoding="utf-8")
     print(resumen)
     return v
+
+
+def tabla_latex(v: pd.DataFrame) -> str:
+    """Tabla de verificación por carga y altura, lista para \\input en la memoria."""
+    g = v.groupby(["usuarios", "altura_cm"]).agg(
+        registros=("registro", "size"),
+        ok_txt=("ok_txt", "sum"),
+        con_captura=("tiene_captura", "sum"),
+        ok_captura=("ok_captura", lambda s: int(s.dropna().astype(bool).sum())),
+    )
+    filas = []
+    for (u, h), r in g.iterrows():
+        cap = f"{int(r.ok_captura)} de {int(r.con_captura)}" if r.con_captura else "pendiente"
+        filas.append(f"{u} & {h} & {int(r.registros)} & {int(r.ok_txt)} & {cap} \\\\")
+    t = g.sum()
+    total_cap = f"{int(t.ok_captura)} de {int(t.con_captura)}"
+    return "\n".join([
+        "% Generado por src/verificar.py. No editar a mano.",
+        "\\begin{tabular}{ccccc}",
+        "\\toprule",
+        "Usuarios & Altura & Registros & Coinciden & Coinciden \\\\",
+        " & (cm) & & con matrices & con captura \\\\",
+        "\\midrule",
+        *filas,
+        "\\midrule",
+        f"\\multicolumn{{2}}{{c}}{{Total}} & {int(t.registros)} & {int(t.ok_txt)} & {total_cap} \\\\",
+        "\\bottomrule",
+        "\\end{tabular}",
+        "",
+    ])
 
 
 def resumir(v: pd.DataFrame) -> str:
