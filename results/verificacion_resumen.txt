@@ -1,0 +1,16 @@
+VERIFICACIÓN DEL CONJUNTO CONSOLIDADO
+
+Registros: 81
+Coinciden con Datos Lifimax.txt: 79 de 81
+Con captura de speedtest: 18 de 81
+Coinciden con su captura: 18 de 18
+
+Discrepancias: 2
+  E-72cm-1u-pc1: planilla sub=55.21 baj=90.35 lat=4 | txt sub=60.9 baj=90.35 lat=4.0 | captura sub=55.21 baj=90.35
+  H-72cm-1u-pc1: planilla sub=60.9 baj=53.23 lat=5 | txt sub=55.21 baj=53.23 lat=5.0 | captura sub=60.9 baj=53.23
+
+Registros sin captura de speedtest en el repositorio (altura, usuarios):
+  0 cm, 2 PC: 18
+  72 cm, 2 PC: 18
+  145 cm, 1 PC: 9
+  145 cm, 2 PC: 18
