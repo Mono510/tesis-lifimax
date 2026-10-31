@@ -21,9 +21,9 @@ python -m pytest
 | Carpeta | Contenido |
 |---|---|
 | `data/raw` | Planilla organizada, `Datos Lifimax.txt` y capturas originales de la campaña |
-| `data/processed` | Conjunto consolidado y versionado (`lifimax_v1.csv`) |
+| `data/processed` | Conjunto consolidado (`lifimax_v1.csv`), base de análisis (`lifimax_v2.csv`) y datos sintéticos (`lifimax_sintetico_v1.csv`) |
 | `src` | Un módulo por fase del trabajo |
-| `results` | Tablas y reportes |
+| `results` | Tablas y reportes. El Excel de entrega está en `results/sintetico` |
 | `figures` | Figuras para la memoria |
 | `tests` | Pruebas de integridad |
 
@@ -31,10 +31,10 @@ python -m pytest
 
 | Fase | Módulo | Objetivo | Estado |
 |---|---|---|---|
-| 1 | `consolidar.py`, `verificar.py` | O1, conjunto trazable y verificado | En curso |
-| 2 | `geometria.py`, `caracterizacion.py` | O2, caracterización espacial y equidad | Pendiente |
-| 3 | `modelo_fisico.py` | O3 y O4, modelo físico-empírico y validación | Pendiente |
-| 4 | `sintetico.py` | O5, datos sintéticos y transferencia | Pendiente |
+| 1 | `consolidar.py`, `verificar.py` | O1, conjunto trazable y verificado | Hecho |
+| 2 | `geometria.py`, `caracterizacion.py` | O2, caracterización espacial y equidad | Hecho |
+| 3 | `modelo_fisico.py` | O3 y O4, modelo físico-empírico y validación | Hecho |
+| 4 | `sintetico.py`, `exportar.py` | O5, datos sintéticos y transferencia | Hecho |
 | 5 | `modelos.py` | O6 y O7, aprendizaje automático y costo sin coordenadas | Pendiente |
 | 6 | `mapas.py` | O8, mapas frente a IMT-2020 | Pendiente |
 
@@ -44,3 +44,9 @@ python -m pytest
 separados 75 cm, bajo un emisor a 230 cm del piso, con receptor a 0, 72 y
 145 cm y con uno o dos usuarios. La unidad experimental es la combinación de
 punto, altura y carga.
+
+`lifimax_v2.csv` usa los valores del notebook `Practica1.ipynb` y difiere de
+`lifimax_v1.csv` solo en la subida de E y H a 72 cm con un PC.
+
+`lifimax_sintetico_v1.csv` contiene 4.000 observaciones simuladas, no mediciones,
+generadas con el simulador calibrado y semilla fija. Su columna `origen` lo indica.
