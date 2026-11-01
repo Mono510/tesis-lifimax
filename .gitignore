@@ -3,3 +3,9 @@ __pycache__/
 .pytest_cache/
 .ipynb_checkpoints/
 .venv/
+memoria/*.aux
+memoria/*.log
+memoria/*.bbl
+memoria/*.blg
+memoria/*.out
+memoria/*.toc

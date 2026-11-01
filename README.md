@@ -13,8 +13,8 @@ python run_all.py
 python -m pytest
 ```
 
-`run_all.py` regenera todo `data/processed`, `results` y `figures` a partir de
-`data/raw`, que no se modifica nunca.
+`run_all.py` regenera todo `data/processed`, `results`, `memoria/tablas` y
+`memoria/figuras` a partir de `data/raw`, que no se modifica nunca.
 
 ## Estructura
 
@@ -24,7 +24,7 @@ python -m pytest
 | `data/processed` | Conjunto consolidado (`lifimax_v1.csv`), base de análisis (`lifimax_v2.csv`) y datos sintéticos (`lifimax_sintetico_v1.csv`) |
 | `src` | Un módulo por fase del trabajo |
 | `results` | Tablas y reportes. El Excel de entrega está en `results/sintetico` |
-| `figures` | Figuras para la memoria |
+| `memoria` | Documento LaTeX de avance, con sus tablas y figuras generadas |
 | `tests` | Pruebas de integridad |
 
 ## Fases y objetivos
@@ -35,7 +35,7 @@ python -m pytest
 | 2 | `geometria.py`, `caracterizacion.py` | O2, caracterización espacial y equidad | Hecho |
 | 3 | `modelo_fisico.py` | O3 y O4, modelo físico-empírico y validación | Hecho |
 | 4 | `sintetico.py`, `exportar.py` | O5, datos sintéticos y transferencia | Hecho |
-| 5 | `modelos.py` | O6 y O7, aprendizaje automático y costo sin coordenadas | Pendiente |
+| 5 | `modelos.py` | O6 y O7, aprendizaje automático y costo sin coordenadas | Hecho |
 | 6 | `mapas.py` | O8, mapas frente a IMT-2020 | Pendiente |
 
 ## Datos

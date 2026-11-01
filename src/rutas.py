@@ -5,7 +5,9 @@ RAIZ = Path(__file__).resolve().parent.parent
 RAW = RAIZ / "data" / "raw"
 PROCESSED = RAIZ / "data" / "processed"
 RESULTS = RAIZ / "results"
-FIGURES = RAIZ / "figures"
+MEMORIA = RAIZ / "memoria"
+FIGURES = MEMORIA / "figuras"
+TABLAS = MEMORIA / "tablas"
 
 EXCEL = RAW / "Datos_LiFiMAX_organizados.xlsx"
 TXT = RAW / "Datos Lifimax.txt"

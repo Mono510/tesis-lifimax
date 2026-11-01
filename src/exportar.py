@@ -11,6 +11,7 @@ from openpyxl.utils import get_column_letter
 from sklearn.metrics import r2_score
 
 from .modelo_fisico import ajustar_potencia, predecir_potencia, tabla_parametros
+from .modelos import BOSQUE, LIMPIO
 from .rutas import EXCEL_SINTETICO, SALIDA_SINTETICO, SEMILLA, UMBRAL_LATENCIA
 from .sintetico import sesgo_formula3
 
@@ -41,6 +42,9 @@ LEEME = [
     "Real_vs_sintetico: comparación de distribuciones y sesgo.",
     "Anteproyecto_vs_recalculo: cada cifra preliminar frente a la recalculada.",
     "Modelos: para qué y por qué se usa cada modelo.",
+    "Comparacion_modelos: desempeño de los tres modelos, intervalos y costo computacional.",
+    "Costo_posicion: qué se pierde al no conocer la posición e importancia de características.",
+    "Multiusuario: desempeño por carga y por altura en mediciones no usadas.",
     "Notas: puntos a considerar al redactar la memoria.",
     "",
     "Columnas de datos",
@@ -70,26 +74,26 @@ MODELOS = [
      "Sin línea base no se puede afirmar que el aprendizaje automático aporta algo. Es rápida e "
      "interpretable y no puede memorizar los datos.",
      "No captura la caída no lineal con el ángulo ni la saturación.",
-     "Pendiente, Fase 5"),
+     "Comparada, Fase 5"),
     ("Bosque aleatorio", "Ensamble de árboles",
      "Predecir la tasa de subida y clasificar si cumple 50 Mbit/s.",
      "Es el candidato principal: captura no linealidades y umbrales sin escalar variables, funciona "
      "con pocos datos y permite medir la importancia de cada característica.",
-     "No extrapola fuera del rango de entrenamiento. Se probó aquí solo para validar los datos.",
-     "Usado en la validación, comparación pendiente"),
+     "No extrapola fuera del rango de entrenamiento.",
+     "Comparado y seleccionado, Fase 5"),
     ("Perceptrón multicapa", "Red neuronal",
      "Comprobar si un modelo de mayor capacidad mejora el resultado.",
      "Responde la pregunta de investigación: si más capacidad no mejora la generalización, se "
      "justifica el modelo más simple con evidencia.",
-     "Requiere más datos y ajuste, es más costosa y menos interpretable.",
-     "Pendiente, Fase 5"),
+     "Requiere más datos y ajuste, y es menos interpretable.",
+     "Comparado, Fase 5"),
     ("Configuración sin posición (lux y latencia)", "Conjunto de características",
      "Predecir sin conocer dónde está el usuario.",
      "Es el aporte central de la tesis: el terminal mide lux y latencia sin saber su ubicación. "
      "Comparada con la configuración con geometría, cuantifica el costo de prescindir de la "
      "posición.",
      "La latencia depende de la contención de acceso, no solo del canal.",
-     "Usada en la validación, comparación pendiente"),
+     "Comparada, Fase 5"),
 ]
 
 NOTAS = [
@@ -121,6 +125,14 @@ NOTAS = [
      "El simulador no predice la latencia en alturas retenidas (R² negativo). Coincide con el "
      "anteproyecto: se debe sobre todo a la contención de acceso. Por eso el sintético subestima "
      "los picos de latencia."),
+    ("Selección del modelo",
+     "El bosque aleatorio supera con claridad a la línea base, pero sus intervalos frente al "
+     "perceptrón incluyen el cero en R² y AUC con sintéticos: no se puede afirmar que sea mejor. "
+     "Se selecciona por interpretabilidad y mejor F1 con el mismo desempeño. El perceptrón no usa "
+     "pesos de clase, así que su F1 parte en desventaja."),
+    ("Hiperparámetros",
+     "Se fijaron con validación cruzada interna sobre sintéticos, sin usar mediciones. Regularizar "
+     "el bosque cambió las cifras de transferencia respecto de la versión anterior del Excel."),
     ("Estabilidad de la validación",
      "Hay solo 11 mediciones sobre 50 Mbit/s, así que R² y AUC cambian bastante según el sorteo. "
      "Por eso se reporta media y desviación: una corrida aislada puede dar una cifra mucho mejor o "
@@ -203,7 +215,7 @@ def hoja_leeme(libro):
     hoja["A1"].font = Font(name=FUENTE, size=13, bold=True)
 
 
-def contraste(reales, sinteticos, carac, distribuciones, transferencia_t) -> pd.DataFrame:
+def contraste(reales, carac, distribuciones, transferencia_t, resumen) -> pd.DataFrame:
     """Cada cifra preliminar del anteproyecto frente a su recálculo."""
     uno = reales[reales["usuarios"] == 1]
     equidad = carac["equidad"]
@@ -213,6 +225,10 @@ def contraste(reales, sinteticos, carac, distribuciones, transferencia_t) -> pd.
     def tr(protocolo, caracteristicas, columna):
         t = transferencia_t[(transferencia_t["protocolo"].str.contains(protocolo))
                             & (transferencia_t["caracteristicas"] == caracteristicas)]
+        return t[columna].iloc[0]
+    def limpio(configuracion, columna):
+        t = resumen[(resumen["protocolo"] == LIMPIO) & (resumen["modelo"] == BOSQUE)
+                    & (resumen["configuracion"] == configuracion)]
         return t[columna].iloc[0]
     def r(usuarios):
         t = reales[reales["usuarios"] == usuarios]
@@ -224,7 +240,7 @@ def contraste(reales, sinteticos, carac, distribuciones, transferencia_t) -> pd.
     ret = predecir_potencia(ajustar_potencia(t1), t2)
     zona = uno.groupby("zona")["subida_mbps"].mean()
     sesgo = sesgo_formula3(reales)
-    limpio, optimista = "limpio", "optimista"
+    optimista = "optimista"
     filas = [
         ("Registros sobre 50 Mbit/s (%)", 14, 100 * (reales["subida_mbps"] >= 50).mean(),
          "Sobre las 81 mediciones."),
@@ -252,12 +268,12 @@ def contraste(reales, sinteticos, carac, distribuciones, transferencia_t) -> pd.
          f"Muestreo uniforme sin tope; llega a {sesgo['maximo']:.0f} Mbit/s."),
         ("Sintético sobre 50 Mbit/s (%), este conjunto", 47,
          distribuciones.loc[1, "pct_sobre_50"], "Baja al incluir el tope y el ruido."),
-        ("Simulación a realidad: R²", 0.84, tr(limpio, "con geometría", "R2"),
+        ("Simulación a realidad: R²", 0.84, limpio("geometría", "R2"),
          "Protocolo limpio, simulador sin la altura evaluada."),
         ("Simulación a realidad: R², versión optimista", 0.84, tr(optimista, "con geometría", "R2"),
          "El simulador ya vio las mediciones evaluadas."),
-        ("Simulación a realidad: AUC", 0.96, tr(limpio, "con geometría", "AUC"), "Protocolo limpio."),
-        ("Clasificación sin posición: AUC", 0.99, tr(limpio, "sin posición", "AUC"),
+        ("Simulación a realidad: AUC", 0.96, limpio("geometría", "AUC"), "Protocolo limpio."),
+        ("Clasificación sin posición: AUC", 0.99, limpio("sin posición", "AUC"),
          "Protocolo limpio."),
         ("Clasificación sin posición: AUC, versión optimista", 0.99,
          tr(optimista, "sin posición", "AUC"), "El simulador ya vio las mediciones evaluadas."),
@@ -270,12 +286,14 @@ def contraste(reales, sinteticos, carac, distribuciones, transferencia_t) -> pd.
     return t
 
 
-def exportar(reales, sinteticos, sim, carac, retencion, distribuciones, transferencia_t) -> pd.DataFrame:
+def exportar(reales, sinteticos, sim, carac, retencion, distribuciones, transferencia_t,
+             comparacion: dict, destino=EXCEL_SINTETICO) -> pd.DataFrame:
     medidos = reales.rename(columns={"registro": "id"}).assign(
         origen="medido", cumple_4ms=reales["latencia_ms"] <= UMBRAL_LATENCIA)
     for columna in ("radial_cm", "d_cm", "phi_grados", "psi_grados"):
         medidos[columna] = medidos[columna].round(2)
-    tabla_contraste = contraste(reales, sinteticos, carac, distribuciones, transferencia_t)
+    tabla_contraste = contraste(reales, carac, distribuciones, transferencia_t,
+                                comparacion["resumen"])
 
     libro = Workbook()
     hoja_leeme(libro)
@@ -299,7 +317,21 @@ def exportar(reales, sinteticos, sim, carac, retencion, distribuciones, transfer
     hoja_texto(libro, "Modelos",
                ["modelo", "tipo", "para_que", "por_que_se_usa", "limitacion", "estado"],
                MODELOS, [30, 22, 40, 60, 45, 24])
+    hoja_tablas(libro, "Comparacion_modelos", [
+        ("Métricas en mediciones no usadas, media de repeticiones", comparacion["resumen"]),
+        ("Intervalos al 95 % del promedio de predicciones, remuestreando unidades experimentales",
+         comparacion["intervalos"]),
+        ("Diferencias entre modelos, significativas si su intervalo excluye el cero",
+         comparacion["entre_modelos"]),
+        ("Costo computacional e interpretabilidad", comparacion["costo"]),
+    ])
+    hoja_tablas(libro, "Costo_posicion", [
+        ("Costo de prescindir de la posición", comparacion["costo_posicion"]),
+        ("Importancia por permutación del bosque aleatorio en la altura retenida",
+         comparacion["importancia"]),
+    ])
+    hoja_tablas(libro, "Multiusuario", [("Desempeño por carga y altura", comparacion["desglose"])])
     hoja_texto(libro, "Notas", ["tema", "detalle"], NOTAS, [32, 110])
     SALIDA_SINTETICO.mkdir(parents=True, exist_ok=True)
-    libro.save(EXCEL_SINTETICO)
+    libro.save(destino)
     return tabla_contraste

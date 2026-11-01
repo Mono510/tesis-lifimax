@@ -1,0 +1,514 @@
+% Reporte de avance del proyecto de título.
+% Basado en la plantilla UDP_PLANTILLA de Nicolás Berríos (Overleaf, CC BY 4.0).
+% Tablas y figuras se generan con run_all.py en memoria/tablas y memoria/figuras.
+\documentclass[10pt]{article}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{float}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage[lmargin=2cm, rmargin=2cm, top=2.5cm, bottom=2cm, headheight=30pt]{geometry}
+\usepackage{fancyhdr}
+\usepackage[table]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta}
+\graphicspath{{figuras/}}
+
+\newcommand{\titulo}{Optimización del enlace de subida en sistemas LiFi indoor mediante aprendizaje automático agnóstico a la posición del receptor y su evaluación frente a los indicadores de desempeño de 5G}
+\newcommand{\logoudp}[1]{\IfFileExists{img/udp_logo.png}{\includegraphics[#1]{img/udp_logo.png}}{}}
+% Resalta lo que el autor debe confirmar antes de entregar.
+\newcommand{\pendiente}[1]{\colorbox{yellow}{\textbf{Confirmar:} #1}}
+
+\pagestyle{fancy}
+\fancyhead{}
+\fancyhead[R]{Facultad de Ingeniería y Ciencias \\ Escuela de Informática y Telecomunicaciones}
+\fancyhead[L]{\logoudp{width=3.2cm}}
+\fancyfoot{}
+\fancyfoot[R]{Página \thepage \hspace{0.02 cm}}
+\renewcommand{\headrulewidth}{0.9pt}
+\renewcommand{\footrulewidth}{0.5pt}
+\setlength{\parskip}{4pt}
+
+\begin{document}
+\date{}
+\begin{titlepage}
+\begin{center}
+    \vspace*{\baselineskip}
+    {\bf\fontsize{19}{0}{\selectfont{UNIVERSIDAD DIEGO PORTALES}}\\[0.5cm]
+    \fontsize{11}{0}{FACULTAD DE INGENIERÍA Y CIENCIAS}}
+
+    \vspace*{0.5\baselineskip}
+    {\bf\fontsize{11}{0}{\selectfont{ESCUELA DE INFORMÁTICA Y TELECOMUNICACIONES}}\\[0.35cm]}
+
+    \vspace*{\baselineskip}
+    \logoudp{scale=0.50}
+    \vspace*{3\baselineskip}
+    \hrule height 0.5pt
+    \vspace{1mm}
+    \hrule height 1.5pt
+    \vspace*{1\baselineskip}
+    {\bf\fontsize{15}{18}\selectfont Reporte de Avance del Proyecto de Título \\[0.4cm]}
+    {\fontsize{12}{15}\selectfont \titulo\par}
+    \vspace*{1\baselineskip}
+    \hrule height 0.5pt
+    \vspace{1mm}
+    \hrule height 1.5pt
+
+    \vspace*{4\baselineskip}
+    {\bf\fontsize{14}{0}{\selectfont{Profesor guía:\\[0.3cm]}}
+    \bf\fontsize{14}{0}{\selectfont{Pablo Palacios Játiva\\[0.5cm]}}
+    \bf\fontsize{14}{0}{\selectfont{Estudiante:\\[0.3cm]}}
+    \bf\fontsize{14}{0}{\selectfont{Benjamín Salinas Santana}}}
+
+    \vfill
+    Santiago, Chile \hfill Noviembre de 2026
+\end{center}
+\end{titlepage}
+
+\begingroup
+\small
+\setlength{\parskip}{0pt}
+\tableofcontents
+\endgroup
+\newpage
+
+\section*{Resumen}
+\addcontentsline{toc}{section}{Resumen}
+El desempeño de un enlace LiFi interior depende de la geometría entre emisor y receptor, y las mediciones disponibles sobre equipos comerciales son escasas porque estos no exponen métricas de capa física. Este trabajo propone un mecanismo basado en aprendizaje automático que estima la tasa de subida y su conformidad con el umbral de 50 Mbit/s de IMT-2020, sin exigir conocer la posición del receptor. Se parte de 81 mediciones de un sistema LiFiMAX, se calibra un simulador físico-empírico con tope de saturación y se generan 4.000 observaciones sintéticas para entrenar tres estrategias de modelamiento, evaluadas siempre sobre mediciones de una altura que no participó ni en la calibración ni en el entrenamiento.
+
+El simulador alcanza R² de 0,81 en alturas retenidas, frente a un valor negativo de la ley de potencia original. El bosque aleatorio entrenado con datos sintéticos logra R² de 0,71 y AUC de 0,97 con información geométrica. Sin posición, con solo iluminancia y latencia, la clasificación se mantiene (AUC de 0,95), mientras la estimación puntual cae a R² de 0,48. Estos resultados respaldan la hipótesis de un costo asimétrico de prescindir de la posición. El proyecto se encuentra adelantado respecto de la planificación técnica: quedan los mapas de conformidad, la extensión propuesta y el cierre del documento.
+
+\newpage
+\section{Introducción}
+
+\subsection{Contexto}
+El crecimiento sostenido del tráfico inalámbrico, impulsado por la masificación de dispositivos conectados y por servicios de alta demanda de ancho de banda, presiona el espectro de radiofrecuencia. En interiores densos esta congestión degrada la calidad de servicio y dificulta alcanzar los indicadores comprometidos por las redes de quinta generación \cite{itu2410}. Frente a este escenario se ha explorado el espectro óptico, que ofrece abundante ancho de banda no licenciado.
+
+Light Fidelity (LiFi) es una tecnología de comunicación inalámbrica bidireccional, multiusuario y en red que utiliza fuentes de estado sólido en el espectro visible e infrarrojo \cite{haas2016,haas2020}. A diferencia de la comunicación por luz visible (VLC) orientada a difusión, LiFi incorpora enlace de retorno y control de acceso al medio, y su integración a las redes de área local quedó formalizada con la enmienda IEEE 802.11bb-2023 \cite{ieee80211bb}. Sus ventajas incluyen inmunidad a la interferencia electromagnética y un confinamiento espacial de la señal, dado que la radiación óptica no atraviesa muros opacos \cite{wu2021,ghassemlooy2020}.
+
+Estas propiedades imponen una limitación: el enlace depende fuertemente de la geometría relativa entre transmisor y receptor \cite{kahn1997,komine2004}. Dos usuarios en la misma sala pueden experimentar tasas muy distintas solo por su posición, lo que convierte a la variabilidad espacial en un problema central de despliegue.
+
+\subsection{Antecedentes del autor}
+Este proyecto continúa una campaña experimental sobre un despliegue real del sistema LiFiMAX de Oledcomm \cite{oledcomm}, presentada en LATINCOM 2025 \cite{salinas2025}. La campaña midió latencia, subida, bajada e iluminancia en una malla de nueve puntos, tres alturas de receptor y dos condiciones de carga, y mostró que el desempeño se concentra bajo el emisor, que la distancia radial explica más que la altura y que la inequidad observada es de origen espacial. Esa caracterización es descriptiva: cuantifica el problema, pero no entrega una forma de anticipar el desempeño en posiciones no medidas.
+
+\subsection{Propuesta y aporte}
+Se propone un sistema computacional que transforma un conjunto acotado de mediciones en un predictor del enlace de subida. El sistema combina un simulador de canal calibrado, una ampliación sintética validada contra la realidad y modelos de aprendizaje automático que pueden operar sin coordenadas, usando solo variables que el terminal mide localmente. El sistema no modifica el equipamiento y entrega estimaciones de tasa junto con un veredicto de conformidad respecto de IMT-2020.
+
+El aporte es doble. Por una parte, evidencia empírica sobre qué se puede y qué no se puede predecir sin conocer la posición. Por otra, un procedimiento reproducible para ampliar campañas pequeñas mediante simulación calibrada, generalizable a otros escenarios con acceso limitado al equipamiento.
+
+\subsection{Estructura del documento}
+La Sección~\ref{sec:problema} define el problema, las hipótesis y los objetivos. Las Secciones~\ref{sec:marco} y~\ref{sec:estado} presentan el marco teórico y el estado del arte. La Sección~\ref{sec:diseno} describe el diseño y la Sección~\ref{sec:implementacion} la implementación y los escenarios de prueba. La Sección~\ref{sec:resultados} reporta los resultados parciales, la Sección~\ref{sec:gantt} contrasta el avance con la planificación y la Sección~\ref{sec:conclusiones} resume las conclusiones parciales y el trabajo restante.
+
+\section{Definición del problema, hipótesis y objetivos}\label{sec:problema}
+
+\subsection{Definición del problema}
+La literatura sobre mejora del desempeño en sistemas ópticos interiores se concentra en reubicar al receptor o en optimizar la posición y el patrón del transmisor. La primera opción traslada la carga al usuario y la segunda supone una flexibilidad de instalación que no existe cuando el punto de acceso está integrado a la iluminación. Por su parte, el aprendizaje automático aplicado a VLC se orienta mayoritariamente a estimación de canal, detección y localización \cite{imran2025,sliti2024}, y no a predecir la tasa efectiva de subida bajo restricciones de despliegue.
+
+El problema se formula así: \emph{dado un sistema LiFi comercial que no expone métricas de capa física, con una campaña de medición pequeña e irrepetible, ¿es posible anticipar la tasa de subida de un usuario y su conformidad con IMT-2020 sin conocer su posición?}
+
+Tres restricciones condicionan la solución. El equipo no entrega relación señal a ruido ni potencia recibida. La posición del emisor no es modificable. Y la campaña no se puede ampliar, porque el equipo de medición sufrió un daño que impide repetirla.
+
+\subsection{Selección de la variable objetivo}
+Se selecciona la subida por tres razones. Los enlaces ópticos interiores son estructuralmente asimétricos, porque el transmisor del usuario opera con restricciones de potencia, área y consumo más severas que el emisor del cielo raso. Las aplicaciones que justifican el despliegue en interiores, como videoconferencia, respaldo en la nube y telemetría, son intensivas en tráfico ascendente. Y el enlace ascendente ha recibido menos atención en la literatura \cite{chen2021}.
+
+La Tabla~\ref{tab:conformidad} muestra el margen de cada variable frente a su umbral. Cabe precisar que la bajada tampoco alcanza su referencia de 100 Mbit/s en ningún registro, por lo que la selección no se apoya en la brecha numérica, sino en los criterios anteriores. La latencia se conserva como variable de entrada, ya que su degradación responde sobre todo a la contención de acceso al medio.
+
+\begin{table}[H]
+\centering
+\caption{Conformidad de las 81 mediciones con los umbrales IMT-2020 \cite{itu2410}.}
+\label{tab:conformidad}
+\input{tablas/conformidad}
+\end{table}
+
+\subsection{Hipótesis}
+La hipótesis general, planteada en el anteproyecto, es que un mecanismo agnóstico a la posición puede aproximar el desempeño de un enlace LiFi interior a los indicadores comprometidos por 5G. Se desglosa en cuatro hipótesis contrastables, derivadas de los resultados esperados del anteproyecto:
+
+\begin{itemize}
+    \item \textbf{H1.} Un modelo de canal físico-empírico reproduce la tasa de subida en una altura no observada durante el ajuste, con coeficiente de determinación superior a 0,75.
+    \item \textbf{H2.} Los datos sintéticos de un simulador calibrado mejoran la generalización respecto de entrenar solo con las mediciones.
+    \item \textbf{H3.} El costo de prescindir de la posición es asimétrico: la clasificación de conformidad se resuelve sin geometría, mientras la estimación puntual de la tasa sí la requiere.
+    \item \textbf{H4.} Un ensamble de árboles supera a una línea base lineal y a una red neuronal multicapa en un régimen de datos escasos con estructura física fuerte.
+\end{itemize}
+
+\subsection{Objetivos}
+
+\subsubsection*{Objetivo general}
+Diseñar, implementar y evaluar un mecanismo basado en aprendizaje automático que permita predecir y optimizar la velocidad de subida de un enlace LiFi indoor de forma agnóstica a la posición del receptor, integrando la caracterización experimental de un despliegue real de la tecnología LiFiMAX con un modelo de canal óptico calibrado, y evaluando su desempeño frente a los indicadores mínimos de desempeño técnico definidos por la Recomendación ITU-R M.2410 para las interfaces IMT-2020.
+
+\subsubsection*{Objetivos específicos}
+\begin{enumerate}
+    \item Consolidar, depurar y estructurar el conjunto de datos experimentales, generando una base trazable y reproducible.
+    \item Caracterizar estadísticamente el comportamiento espacial del enlace y determinar su inequidad mediante índices estandarizados.
+    \item Justificar formalmente la selección de la velocidad de subida como variable objetivo.
+    \item Desarrollar y calibrar un simulador de canal óptico de línea de vista, verificando su capacidad predictiva en configuraciones no utilizadas durante el ajuste.
+    \item Generar un conjunto de datos sintéticos y validar su representatividad mediante un protocolo de transferencia simulación a realidad, cuantificando sus sesgos.
+    \item Diseñar, entrenar y comparar al menos tres estrategias de modelamiento, evaluando desempeño predictivo, costo computacional e interpretabilidad.
+    \item Formular la conformidad con el estándar 5G como clasificación binaria respecto del umbral de 50 Mbit/s y evaluarla con métricas robustas al desbalance de clases.
+    \item Evaluar la robustez y transferibilidad del mecanismo sobre datos no utilizados en el entrenamiento, incluyendo escenarios multiusuario, y analizar su degradación sin información posicional.
+    \item Determinar ventajas, limitaciones y condiciones de aplicabilidad, formulando recomendaciones de diseño y despliegue.
+\end{enumerate}
+
+\subsection{Alcance}
+El trabajo se restringe al enlace de subida en un escenario interior de celda única con canal dominado por línea de vista. No contempla modificaciones de hardware o firmware, protocolos de capas superiores, traspaso entre celdas ni medición directa de capa física. La comparación con 5G se realiza contra los valores normativos publicados, no mediante una campaña paralela sobre una red celular.
+
+\section{Marco teórico}\label{sec:marco}
+
+\subsection{Equidad espacial}
+La inequidad se cuantifica con el índice de Jain \cite{jain1984}, que vale 1 cuando todos reciben lo mismo:
+\begin{equation}
+    J(x_1,\dots,x_n)=\frac{\left(\sum_{i=1}^{n}x_i\right)^2}{n\sum_{i=1}^{n}x_i^2}.
+\end{equation}
+
+\subsection{Canal óptico de línea de vista}
+La potencia recibida en un enlace de línea de vista desde un emisor lambertiano se describe clásicamente como \cite{kahn1997,komine2004}:
+\begin{equation}
+    P_r = \frac{(m+1)A}{2\pi d^2}\cos^{m}(\phi)\,T_s(\psi)\,g(\psi)\cos(\psi)\,P_t,
+    \label{eq:lambert}
+\end{equation}
+donde $m=-\ln 2/\ln\cos\phi_{1/2}$ es el orden lambertiano, $A$ el área activa del fotodetector, $d$ la distancia entre transmisor y receptor, $\phi$ y $\psi$ los ángulos de irradiación e incidencia, $T_s$ la transmisión del filtro óptico, $g$ la ganancia del concentrador y $P_t$ la potencia óptica transmitida. Con emisor y receptor paralelos al piso se cumple $\phi=\psi$. La ecuación explica la heterogeneidad espacial: la potencia cae con el cuadrado de la distancia y con potencias elevadas del coseno del ángulo.
+
+\subsection{Modelo empírico de tasa}
+Como el equipo no expone capa física, la tasa no se puede obtener de la Ecuación~\eqref{eq:lambert}. El anteproyecto propuso vincular geometría y tasa mediante una ley de potencia:
+\begin{equation}
+    \hat{S} = k\cos^{\alpha}(\phi)\,d^{-\beta}.
+    \label{eq:potencia}
+\end{equation}
+Esta forma crece sin límite al acercarse al emisor, lo que no es físicamente posible: la tasa de un sistema real está acotada por su capacidad. En este trabajo se le agrega un tope $T$, con $g=k\cos^{\alpha}(\phi)(d/d_0)^{-\beta}$:
+\begin{equation}
+    \hat{S} = \rho_u\,T\left(1-e^{-g/T}\right),
+    \label{eq:saturada}
+\end{equation}
+donde $d_0=230$ cm normaliza la distancia y $\rho_u$ vale 1 con un usuario y es un factor de reparto ajustado con dos usuarios. Para $g\ll T$ la expresión recupera la ley de potencia, y para $g\gg T$ tiende al tope.
+
+\subsection{Indicadores IMT-2020}
+La Recomendación ITU-R M.2410 define requisitos mínimos para las interfaces IMT-2020. Para eMBB fija una tasa experimentada por el usuario de 100 Mbit/s en bajada y 50 Mbit/s en subida, y una latencia de plano de usuario de 4 ms \cite{itu2410}. Son valores normativos, distintos de lo que se observa en despliegues comerciales, cuyo desempeño varía según banda y operador \cite{narayanan2020}.
+
+\subsection{Modelos de aprendizaje automático}
+El \emph{bosque aleatorio} combina árboles entrenados sobre muestras y subconjuntos aleatorios de características, y promedia sus predicciones para reducir la varianza \cite{breiman2001}. El \emph{perceptrón multicapa} aproxima funciones no lineales mediante capas de unidades con pesos ajustados por descenso de gradiente. La \emph{regresión lineal} sirve de línea base: es interpretable, pero no captura no linealidades. La evaluación de datos desbalanceados requiere métricas específicas, porque el área bajo la curva ROC (AUC) puede resultar optimista, y la curva de precisión y exhaustividad (AUC-PR) es más informativa \cite{saito2015}.
+
+\section{Estado del arte}\label{sec:estado}
+
+\subsection{LiFi y su enlace de subida}
+Los fundamentos de LiFi como red bidireccional y sus desafíos de interferencia, balanceo de carga y coexistencia con WiFi están bien establecidos \cite{haas2016,haas2020,wu2021}. Respecto del enlace ascendente, la literatura coincide en que ha recibido menos esfuerzo que el descendente y en que el infrarrojo es una solución prometedora \cite{chen2018,chen2021}. Chen et al. analizan, mediante simulación y análisis matemático, el enlace ascendente infrarrojo de un usuario estático, y muestran que la orientación aleatoria del dispositivo y el bloqueo reducen la probabilidad de cobertura entre 10 y 40 \% \cite{chen2021}.
+
+\subsection{Modelamiento del canal}
+La orientación del receptor afecta significativamente la ganancia del canal. Soltani et al. propusieron un modelo de orientación a partir de mediciones con 40 participantes \cite{soltani2019}, y Arfaoui et al. derivaron modelos de canal basados en mediciones para usuarios estacionarios y móviles \cite{arfaoui2021canal}. Ambos trabajos advierten que muchos estudios asumen un receptor vertical y fijo. Esos modelos describen la ganancia del canal, no la tasa que entrega un equipo comercial, que además depende de su capa física y de su control de acceso.
+
+\subsection{Caracterización experimental de equipos comerciales}
+Las campañas sobre equipamiento comercial, incluidas las realizadas sobre LiFiMAX \cite{hecl2023,salinas2025}, reportan principalmente métricas absolutas de tasa y retardo. Ello dificulta juzgar si la tecnología es competitiva como alternativa o complemento de las redes celulares, y son trabajos descriptivos, no orientados a anticipar el desempeño en posiciones no medidas.
+
+\subsection{Aprendizaje automático en VLC y LiFi}
+Las revisiones recientes coinciden en las tareas dominantes: estimación de canal, mitigación de ruido, clasificación de modulación y detección de símbolos, junto con gestión de recursos en sistemas híbridos y localización \cite{imran2025,sliti2024,sejan2023}. En LiFi, el aprendizaje profundo se ha usado para estimar la posición y orientación del usuario \cite{arfaoui2021dl}, para detección de señal y asignación de recursos \cite{amran2022} y para elegir el punto de acceso en redes híbridas \cite{ahmad2020}. También se ha usado para ajustar parámetros de transmisión a partir de datos simulados \cite{purnita2021}. Son enfoques que operan sobre la capa física o sobre simulación, condiciones que un equipo comercial cerrado no permite replicar.
+
+El trabajo más cercano es el de Serpi y Politi, que construyen mapas de ambiente de radio para VLC interior: evalúan árboles de decisión y perceptrones multicapa sobre un simulador físico y luego comparan métodos sobre mediciones, observando que la extrapolación espacial degrada el desempeño \cite{serpi2026}. Se diferencia de esta propuesta en que estima la intensidad de señal recibida en función de la posición, y no la tasa de subida sin conocerla.
+
+\subsection{Predicción de throughput de subida}
+En redes celulares la predicción de la tasa de subida sí se ha estudiado. Eyceyurt et al. la abordan con parámetros de capa física de LTE \cite{eyceyurt2022}. Boban et al. comparan regresión lineal, redes profundas y bosques aleatorios con mediciones vehiculares, y concluyen que el modelo lineal es demasiado simple, que redes y bosques predicen bien, que el mejor indicador es la relación señal a interferencia y ruido, y que sin ella la ubicación es la segunda mejor información \cite{boban2022}. Narayanan et al. exploran el uso de ubicación e información del entorno para predecir el desempeño de 5G comercial \cite{narayanan2020}. Estos resultados motivan la pregunta central de este trabajo: qué se puede predecir en LiFi cuando faltan a la vez la capa física y la ubicación.
+
+\subsection{Datos sintéticos y transferencia a la realidad}
+La ampliación sintética es una respuesta habitual a la escasez de mediciones. En localización por radiofrecuencia, Manukyan et al. muestran que la fidelidad de la simulación pesa más que el tamaño del conjunto: datos sintéticos calibrados superan a conjuntos mayores sin calibrar \cite{manukyan2026}. Serbetci et al. proponen aumentar datos usando conocimiento del canal \cite{serbetci2025}, y Abouamer et al. usan un gemelo digital como información previa para predecir estadísticas de canal con pocas mediciones \cite{abouamer2025}. En comunicaciones ópticas, Cai et al. incorporan conocimiento físico a un ensamble para estimar el canal \cite{cai2023}. En VLC, los modelos suelen apoyarse en datos simulados o en conjuntos experimentales pequeños, y faltan conjuntos grandes y estandarizados \cite{imran2025}, por lo que un protocolo que calibre y valide datos sintéticos contra un equipo comercial responde a una necesidad concreta del área.
+
+\subsection{Modelos para datos tabulares escasos y validación}
+Para datos tabulares de tamaño medio, los métodos basados en árboles superan con frecuencia al aprendizaje profundo \cite{grinsztajn2022,shwartz2022}, lo que justifica contrastar ambas familias. Respecto de la validación, Roberts et al. muestran que ignorar la estructura de los datos en una validación cruzada subestima el error de predicción y favorece el sobreajuste, y recomiendan particiones por bloques \cite{roberts2017}. Cuando los datos forman conglomerados, la estimación de incertidumbre por remuestreo \cite{efron1993} debe respetarlos \cite{deen2020}.
+
+\subsection{Síntesis y brecha}
+La Tabla~\ref{tab:estado} compara los trabajos más cercanos. Ninguno predice la tasa de subida de un equipo LiFi comercial sin capa física ni posición, evaluando contra un estándar externo y con una base empírica irrepetible.
+
+\begin{table}[H]
+\centering
+\caption{Comparación de los trabajos más cercanos con esta propuesta.}
+\label{tab:estado}
+\small
+\begin{tabular}{llllc}
+\toprule
+Trabajo & Tecnología & Tarea & Base empírica & Predice subida \\
+\midrule
+\cite{hecl2023}, \cite{salinas2025} & LiFiMAX & Caracterización & Mediciones & No \\
+\cite{soltani2019}, \cite{arfaoui2021canal} & LiFi & Modelo de canal & Mediciones & No \\
+\cite{chen2021} & LiFi infrarrojo & Cobertura de subida & Simulación y análisis & No \\
+\cite{serpi2026} & VLC & Mapa de señal recibida & Simulación y mediciones & No \\
+\cite{boban2022} & Celular vehicular & Tasa de subida & Mediciones & Sí, con capa física \\
+\cite{eyceyurt2022} & LTE & Tasa de subida & Capa física & Sí, con capa física \\
+\cite{manukyan2026} & Radiofrecuencia & Localización & Sintético calibrado & No \\
+\textbf{Este trabajo} & \textbf{LiFiMAX} & \textbf{Tasa y conformidad} & \textbf{81 mediciones y simulación} & \textbf{Sí, sin capa física} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Diseño de la solución}\label{sec:diseno}
+
+\subsection{Arquitectura}
+La solución es un sistema modular en Python que opera sobre datos exportados, sin intervenir el equipo. La Figura~\ref{fig:arquitectura} muestra sus módulos y el flujo de información. La validación atraviesa todo el sistema: ninguna medición usada para evaluar participa en la calibración ni en el entrenamiento.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    bloque/.style={draw, rounded corners=2pt, align=center, minimum height=11mm, text width=26mm, font=\footnotesize},
+    pendiente/.style={bloque, dashed},
+    flecha/.style={-{Stealth[length=2mm]}, thick},
+    node distance=6mm and 7mm]
+\node[bloque] (datos) {81 mediciones\\LiFiMAX};
+\node[bloque, right=of datos] (base) {Módulo 1\\Consolidación y\\caracterización};
+\node[bloque, right=of base] (sim) {Módulo 2\\Simulador\\calibrado};
+\node[bloque, right=of sim] (sint) {Módulo 3\\4.000 observaciones\\sintéticas};
+\node[bloque, below=of sint] (ml) {Módulo 4\\Línea base, bosque\\y perceptrón};
+\node[bloque, left=of ml] (val) {Evaluación en\\altura retenida};
+\node[pendiente, left=of val] (imt) {Módulo 5\\Mapas frente a\\IMT-2020};
+\node[pendiente, left=of imt] (ext) {Extensión\\adaptación y\\multiusuario};
+\draw[flecha] (datos) -- (base);
+\draw[flecha] (base) -- (sim);
+\draw[flecha] (sim) -- (sint);
+\draw[flecha] (sint) -- (ml);
+\draw[flecha] (ml) -- (val);
+\draw[flecha] (val) -- (imt);
+\draw[flecha] (imt) -- (ext);
+\draw[flecha] (base.south) -- (val.north);
+\end{tikzpicture}
+\caption{Arquitectura de la solución. Los bloques punteados están pendientes.}
+\label{fig:arquitectura}
+\end{figure}
+
+\subsection{Módulos}
+\textbf{Módulo 1, consolidación y caracterización.} Integra las mediciones en una tabla única y agrega descriptores geométricos: distancia radial, distancia al emisor y ángulos. Calcula correlaciones, análisis de varianza e índices de Jain.
+
+\textbf{Módulo 2, simulador calibrado.} Ajusta la Ecuación~\eqref{eq:saturada} para subida y bajada, un modelo empírico de iluminancia dependiente solo de la posición, ya que esta se midió por punto y altura, y un modelo de latencia en función de la tasa esperada y la carga. El ruido se estima de residuos fuera de muestra, según radio y carga, conservando la correlación entre variables.
+
+\textbf{Módulo 3, datos sintéticos.} Muestrea de forma continua la malla (0 a 150 cm en cada eje y 0 a 145 cm de altura), sin extrapolar fuera del volumen medido, con la misma proporción de cargas que las mediciones. Los valores fuera del rango medido se vuelven a sortear.
+
+\textbf{Módulo 4, aprendizaje automático.} Resuelve regresión de la tasa y clasificación de conformidad con tres estrategias y tres configuraciones de características: \emph{sin posición} (iluminancia y latencia), \emph{geometría} (distancias, ángulo, altura y carga) y \emph{completa} (ambas).
+
+\textbf{Módulo 5, evaluación frente a 5G.} Traducirá las predicciones en mapas de conformidad que identifiquen las regiones del recinto que cumplen los umbrales IMT-2020.
+
+\subsection{Decisiones de diseño}
+La Tabla~\ref{tab:decisiones} resume las decisiones principales, con su sustento.
+
+\begin{table}[H]
+\centering
+\caption{Decisiones de diseño y su justificación.}
+\label{tab:decisiones}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.1cm}>{\raggedright\arraybackslash}p{4.1cm}X}
+\toprule
+Decisión & Alternativa descartada & Justificación \\
+\midrule
+Tope de saturación en el simulador & Ley de potencia, Ecuación~\eqref{eq:potencia} & La ley de potencia predice tasas inalcanzables cerca del emisor y falla en altura retenida (Sección~\ref{sec:res-sim}). \\
+Calibrar antes de ampliar & Aumentar datos sin modelo físico & La fidelidad de la simulación pesa más que el tamaño del conjunto \cite{manukyan2026}. \\
+Validar por altura retenida & Partición aleatoria & Una partición aleatoria en datos estructurados subestima el error \cite{roberts2017}. \\
+Recalibrar sin la altura evaluada & Calibrar con todas las mediciones & Si el simulador ve las mediciones de prueba, la evaluación deja de ser independiente. \\
+Lux y latencia como entradas sin posición & Señal a ruido o coordenadas & El terminal las mide localmente; sin capa física ni ubicación son los indicadores disponibles \cite{boban2022}. \\
+Contrastar árboles y redes & Elegir un solo modelo a priori & Los árboles suelen rendir bien en datos tabulares \cite{grinsztajn2022,shwartz2022}, pero debe demostrarse en este caso. \\
+AUC-PR y F1 además de AUC & Solo exactitud o AUC & Hay 14 \% de casos positivos, y AUC puede ser optimista con desbalance \cite{saito2015}. \\
+Intervalos por unidad experimental & Métricas puntuales & Con 11 positivos las diferencias deben demostrarse; los dos PC de un punto no son independientes \cite{efron1993,deen2020}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Implementación y escenarios de prueba}\label{sec:implementacion}
+
+\subsection{Implementación}
+El sistema está implementado en Python con pandas, NumPy, SciPy, scikit-learn \cite{pedregosa2011} y Matplotlib, en un repositorio versionado con un módulo por fase. Un único comando reproduce todo desde los datos crudos, que nunca se modifican, y genera las tablas y figuras de este documento. Las semillas son fijas, de modo que dos ejecuciones entregan el mismo conjunto sintético. Un conjunto de 16 pruebas automáticas verifica la integridad de los datos, la reproducción de las cifras publicadas y la forma y los rangos del conjunto sintético. Todas se aprobaron en la versión reportada.
+
+\subsection{Escenario experimental}
+El escenario es un recinto residencial con un emisor LiFiMAX a 230 cm del piso, sobre el centro de una malla de 3 $\times$ 3 puntos separados 75 cm. Se midió a tres alturas de receptor (0, 72 y 145 cm) y con uno o dos usuarios, lo que entrega 81 registros: 27 con un usuario y 54 con dos. Cada configuración tiene un valor, por lo que el ruido del simulador no se puede separar del error de modelo. Las tasas se contrastaron con las matrices originales de la campaña y con 18 capturas de pantalla disponibles, que coinciden salvo por la subida de los puntos E y H a 72 cm con un usuario, que aparece intercambiada; se conservan los valores del registro de la campaña. \pendiente{herramienta de medición del throughput: iperf3 o Speedtest}. La latencia se midió con ping ICMP a un servidor externo.
+
+\subsection{Escenarios de prueba}
+La Tabla~\ref{tab:escenarios} define los escenarios que validan cada parte de la propuesta. Todas las métricas de tasa se reportan en Mbit/s, porque un ajuste en escala logarítmica oculta errores grandes en el centro de la celda.
+
+\begin{table}[H]
+\centering
+\caption{Escenarios de prueba.}
+\label{tab:escenarios}
+\small
+\begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}p{4cm}>{\raggedright\arraybackslash}p{4.6cm}X}
+\toprule
+Id & Qué valida & Entrenamiento y prueba & Criterio \\
+\midrule
+E1 & Reproducción del trabajo previo & Fórmulas sobre las 81 mediciones & Jain y Pearson iguales a los publicados \\
+E2 & Generalización del simulador (H1) & Ajuste en dos alturas, prueba en la tercera & R² superior a 0,75 \\
+E3 & Sesgo del conjunto sintético & Comparación en volumen y en la malla & Sesgo cuantificado y explicado \\
+E4 & Transferencia simulación a realidad (H2) & Sintéticos sin la altura evaluada, prueba en esa altura & Mejor que entrenar solo con mediciones \\
+E5 & Comparación de modelos (H4) & Mismo protocolo, tres modelos y tres configuraciones & Intervalo de la diferencia excluye el cero \\
+E6 & Costo de la posición (H3) & Completa frente a sin posición & Diferencias de R² y AUC con intervalo \\
+E7 & Robustez multiusuario (objetivo 8) & Cortes por carga y altura & Desempeño por corte, sin reentrenar \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Protocolo común de modelamiento}
+Cada modelo se evalúa con idénticas particiones, características y semillas. Para cada altura, el simulador se recalibra sin ella, se generan 4.000 observaciones y se entrena solo con ellas; la prueba se hace en las mediciones de la altura retenida. Se repite diez veces con distinto sorteo, y se reporta media y desviación. Los intervalos al 95 \% provienen de 2.000 remuestreos de unidades experimentales (punto, altura y carga). Los hiperparámetros se fijaron con validación cruzada interna sobre datos sintéticos, sin usar mediciones: bosque de 300 árboles con hoja mínima del 0,5 \% de los datos, y perceptrón de capas de 64 y 32 unidades.
+
+\section{Resultados parciales}\label{sec:resultados}
+
+\subsection{Caracterización}
+Se reprodujeron los resultados publicados (escenario E1). La correlación entre distancia radial y subida es de $-0{,}74$ con un usuario y $-0{,}82$ con dos, y el análisis de varianza confirma que la zona de la malla es el factor de mayor efecto. El índice de Jain con dos usuarios decrece con la altura: en bajada vale 0,838, 0,712 y 0,604, y en subida 0,737, 0,724 y 0,585, a 0, 72 y 145 cm. Calculado entre los dos PC de un mismo punto se mantiene entre 0,96 y 0,99, lo que confirma que la inequidad es espacial y no del reparto de recursos del sistema.
+
+\subsection{Simulador}\label{sec:res-sim}
+Con las 81 mediciones, la Ecuación~\eqref{eq:saturada} entrega para la subida $T=71{,}5$ Mbit/s, $\alpha=14{,}0$, $\beta=3{,}3$ y $\rho_2=0{,}68$. La Tabla~\ref{tab:retencion} y la Figura~\ref{fig:predicho} muestran el escenario E2. El simulador alcanza R² de 0,81 en Mbit/s, por lo que \textbf{H1 se sostiene}. La ley de potencia reproduce en escala logarítmica los valores preliminares del anteproyecto ($\alpha=8{,}45$ y $\beta=0{,}75$), pero al evaluarla en Mbit/s falla: sobrestima fuertemente el centro de la celda a 145 cm al no tener tope. Las curvas de iluminancia generalizan bien. La latencia no: su R² es negativo, coherente con que depende sobre todo de la contención de acceso.
+
+\begin{table}[H]
+\centering
+\caption{R² por altura retenida, en las unidades de cada variable. RMSE del conjunto.}
+\label{tab:retencion}
+\input{tablas/retencion}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{predicho_vs_medido}
+\caption{Subida predicha frente a medida, prediciendo cada altura con un ajuste que no la vio. Los valores sobre 160 Mbit/s se muestran en el borde superior.}
+\label{fig:predicho}
+\end{figure}
+
+\subsection{Datos sintéticos}
+La Tabla~\ref{tab:distribuciones} y la Figura~\ref{fig:distribuciones} cuantifican el sesgo (escenario E3). El preliminar del anteproyecto registraba 47 \% de observaciones sobre 50 Mbit/s, y el nuevo conjunto registra 26,2 \% al incluir el tope. Esa cifra no es comparable directamente con el 13,6 \% medido: la malla real tiene cuatro de sus nueve puntos en esquinas, que pesan mucho menos en el área de la celda. Al remuestrear el simulador sobre las mismas posiciones de la malla, la media de 22,4 Mbit/s se acerca a los 24,3 medidos. Allí el porcentaje sobre el umbral queda en 9,1 \%, por debajo del real, porque el simulador es radialmente simétrico y no alcanza algunos puntos de borde medidos sobre 50 Mbit/s. También subestima los picos de latencia.
+
+\begin{table}[H]
+\centering
+\caption{Distribuciones medida y sintética. Subida en Mbit/s, latencia mediana en ms.}
+\label{tab:distribuciones}
+\input{tablas/distribuciones}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{distribuciones}
+\caption{Distribución acumulada de la subida medida y sintética.}
+\label{fig:distribuciones}
+\end{figure}
+
+\subsection{Comparación de modelos}
+La Tabla~\ref{tab:modelos} y la Figura~\ref{fig:modelos} presentan los escenarios E4 y E5. Entrenar con datos sintéticos mejora con claridad la regresión: con la configuración completa, el bosque alcanza R² de 0,71 frente a 0,44 con solo mediciones, y con geometría 0,68 frente a $-0{,}11$. Sin posición la mejora es menor (0,48 frente a 0,43). En clasificación el aporte es más acotado: solo se aprecia con la configuración de geometría (AUC de 0,96 frente a 0,89), y sin posición no hay ganancia. \textbf{H2 se sostiene para la regresión y solo parcialmente para la clasificación}.
+
+\begin{table}[H]
+\centering
+\caption{Desempeño en mediciones de la altura retenida. Las primeras columnas corresponden a entrenamiento con sintéticos, media de diez repeticiones; IC 95 \% del promedio de predicciones. Las dos últimas, a entrenamiento solo con mediciones.}
+\label{tab:modelos}
+\resizebox{\textwidth}{!}{\input{tablas/modelos}}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{comparacion_modelos}
+\caption{R² y AUC con intervalos al 95 \%, entrenando con sintéticos. La línea base sin posición cae fuera de la escala de R².}
+\label{fig:modelos}
+\end{figure}
+
+La Tabla~\ref{tab:entre} muestra que el bosque aleatorio supera a la línea base en R² en las tres configuraciones. Frente al perceptrón, en cambio, todos los intervalos incluyen el cero en R²: no se puede afirmar que sea mejor. \textbf{H4 se sostiene solo parcialmente}. Se selecciona el bosque aleatorio porque, con desempeño equivalente, ofrece mejor F1 e interpretabilidad, con un costo de entrenamiento similar. El perceptrón parte con desventaja en F1, ya que no usa pesos de clase.
+
+\begin{table}[H]
+\centering
+\caption{Bosque aleatorio menos cada modelo, entrenando con sintéticos.}
+\label{tab:entre}
+\input{tablas/entre_modelos}
+\end{table}
+
+\subsection{Costo de prescindir de la posición}
+La Tabla~\ref{tab:posicion} corresponde al escenario E6. Al retirar la información de posición, el bosque pierde 0,25 de R², con un intervalo que excluye el cero, y solo 0,02 de AUC, con un intervalo que lo incluye. \textbf{H3 se sostiene}: decidir si un usuario cumple el umbral no requiere conocer su posición, pero estimar su tasa sí. Es el resultado central del avance y responde directamente al objetivo 8.
+
+\begin{table}[H]
+\centering
+\caption{Configuración completa menos configuración sin posición, entrenando con sintéticos.}
+\label{tab:posicion}
+\input{tablas/costo_posicion}
+\end{table}
+
+La Tabla~\ref{tab:importancia} muestra la importancia por permutación sobre las mediciones retenidas. Con geometría domina la distancia radial. Sin posición, la latencia pesa más en la regresión, y la iluminancia en la clasificación. Esto mitiga el riesgo, identificado en el anteproyecto, de que el clasificador dependa en exceso de la latencia.
+
+\begin{table}[H]
+\centering
+\caption{Importancia por permutación del bosque aleatorio en la altura retenida.}
+\label{tab:importancia}
+\input{tablas/importancia}
+\end{table}
+
+\subsection{Robustez por carga y altura}
+La Tabla~\ref{tab:desglose} presenta el escenario E7. El modelo completo mantiene su desempeño con uno y dos usuarios y en las tres alturas. El modelo sin posición se degrada a 145 cm, donde su R² es negativo: allí la iluminancia y la latencia informan poco sobre la caída abrupta de la tasa. Los valores de AUC por corte deben leerse con cautela: a 145 cm hay un solo caso positivo.
+
+\begin{table}[H]
+\centering
+\caption{Bosque aleatorio por corte en mediciones no usadas para entrenar.}
+\label{tab:desglose}
+\input{tablas/desglose}
+\end{table}
+
+\subsection{Contraste con las cifras preliminares}
+La Tabla~\ref{tab:contraste} recalcula cada cifra del anteproyecto. Las de caracterización se reproducen. Las preliminares del simulador se obtuvieron en escala logarítmica y solo con un usuario, por lo que no se sostienen en Mbit/s. Las de transferencia eran optimistas en regresión, porque el simulador ya había visto las mediciones evaluadas.
+
+\begin{table}[H]
+\centering
+\caption{Cifras preliminares del anteproyecto frente a su recálculo.}
+\label{tab:contraste}
+\small
+\input{tablas/contraste}
+\end{table}
+
+\section{Avance respecto de la carta Gantt}\label{sec:gantt}
+
+\subsection{Estado por semana}
+La Tabla~\ref{tab:gantt} contrasta el plan con el estado actual. El reporte de avance corresponde a la semana 13, y el trabajo técnico está completo hasta la semana 14, por lo que el proyecto se encuentra una semana adelantado en su componente técnica. La ruta crítica del plan (semanas 4, 7, 9 y 12) está cumplida.
+
+\begin{table}[H]
+\centering
+\caption{Avance respecto de la planificación del anteproyecto.}
+\label{tab:gantt}
+\small
+\begin{tabularx}{\textwidth}{lXl}
+\toprule
+Semana & Actividad & Estado \\
+\midrule
+1 a 3 & Alcance, revisión bibliográfica y delimitación del problema & Cumplida \\
+4 & Consolidación del conjunto de 81 mediciones & Cumplida \\
+5 & Descriptores geométricos y análisis exploratorio & Cumplida \\
+6 & Índices de equidad y selección de la variable objetivo & Cumplida \\
+7 & Simulador de canal y estimación de parámetros & Cumplida \\
+8 & Validación por retención de altura & Cumplida \\
+9 & Conjunto sintético y análisis distribucional & Cumplida \\
+10 & Protocolo de validación simulación a realidad & Cumplida \\
+11 & Diseño del protocolo experimental de modelamiento & Cumplida \\
+12 & Línea base y bosque aleatorio & Cumplida \\
+13 & Perceptrón y comparación sistemática & Cumplida \\
+14 & Configuración sin posición e importancia de características & Cumplida \\
+15 & Conformidad frente a IMT-2020 y mapas & Pendiente \\
+16 y 17 & Lazo de adaptación y extensión multiusuario & Pendiente, holgura del plan \\
+18 y 19 & Redacción final, repositorio y preparación de la defensa & Pendiente \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Riesgos}
+\textbf{Campaña irrepetible.} Se mitigó con el diseño mismo de la solución, que sustituye la ampliación física por datos sintéticos validados.
+
+\textbf{Sesgo sintético.} Se cuantificó (Tabla~\ref{tab:distribuciones}) y se redujo con el tope de saturación. Permanece un sesgo por la simetría del simulador, que la extensión de refinamiento del modelo físico abordará.
+
+\textbf{Sobreajuste y desbalance.} Se controló con retención por altura, métricas robustas e intervalos.
+
+\textbf{Dependencia de la latencia.} El análisis de importancia indica que el clasificador no se apoya solo en ella.
+
+\textbf{Pérdida de información.} En octubre de 2026 el robo del computador de trabajo causó la pérdida de los resultados preliminares, incluido el conjunto sintético. El proceso se reconstruyó desde las mediciones originales y hoy es reproducible desde un repositorio remoto, lo que acota este riesgo.
+
+\subsection{Trabajo restante}
+Las semanas 15 a 19 no presentan dependencias abiertas: el modelo seleccionado y su evaluación están disponibles. Las semanas 16 y 17, correspondientes a la extensión, son la holgura del plan y pueden reducirse sin comprometer los objetivos 1 a 7. El riesgo de no cumplir las fechas se considera bajo.
+
+\section{Conclusiones parciales}\label{sec:conclusiones}
+El avance técnico cubre los objetivos específicos 1 a 7 y parte del 8. Las principales conclusiones parciales son:
+
+\begin{itemize}
+    \item La tasa de subida de un equipo LiFi comercial se puede anticipar en alturas no medidas si se incorpora el tope de saturación del sistema (H1). La forma original de la ley de potencia no generaliza en Mbit/s.
+    \item La ampliación sintética calibrada aporta con claridad en la estimación de la tasa y de forma más acotada en la clasificación de conformidad (H2).
+    \item Sin posición se conserva la decisión de conformidad, pero no la estimación puntual (H3). En términos de despliegue, un terminal puede saber si cumple el umbral usando solo lux y latencia, pero no cuánto entregará el enlace.
+    \item El bosque aleatorio supera a la línea base y no se distingue estadísticamente del perceptrón (H4 parcial). Se selecciona por su interpretabilidad.
+\end{itemize}
+
+Las limitaciones actuales son el tamaño de la base empírica, con 11 casos positivos; la ausencia de réplicas; la simetría radial del simulador; y que la selección de la forma del simulador usó las mismas alturas retenidas, lo que hace levemente optimista su R². El trabajo restante comprende los mapas de conformidad frente a IMT-2020, la extensión propuesta y el documento final.
+
+\newpage
+\bibliographystyle{ieeetr}
+\bibliography{referencias}
+
+\end{document}

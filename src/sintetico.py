@@ -21,8 +21,9 @@ from .rutas import SEMILLA, SINTETICO, UMBRAL_LATENCIA, UMBRAL_SUBIDA
 N_FILAS = 4000
 REPETICIONES = 10
 PROPORCION_2U = 2 / 3  # igual que las mediciones: 54 de 81 registros
-CON_GEOMETRIA = ["radial_cm", "altura_cm", "usuarios"]
+CON_GEOMETRIA = ["radial_cm", "altura_cm", "d_cm", "phi_grados", "usuarios"]
 SIN_POSICION = ["lux", "latencia_ms"]
+HOJA_MINIMA = 0.005
 INTENTOS = 200
 
 
@@ -142,9 +143,11 @@ def sesgo_formula3(reales: pd.DataFrame, n: int = 200_000) -> dict:
     return {"pct_sobre_50": 100 * (tasa >= UMBRAL_SUBIDA).mean(), "maximo": tasa.max()}
 
 
-def bosques() -> tuple:
-    return (RandomForestRegressor(300, random_state=SEMILLA, n_jobs=-1),
-            RandomForestClassifier(300, random_state=SEMILLA, class_weight="balanced", n_jobs=-1))
+def bosques(semilla: int = SEMILLA) -> tuple:
+    """Hoja mínima del 0,5 %: 20 filas con 4.000 sintéticos y una con pocas mediciones."""
+    comunes = dict(n_estimators=300, min_samples_leaf=HOJA_MINIMA, random_state=semilla, n_jobs=-1)
+    return (RandomForestRegressor(**comunes),
+            RandomForestClassifier(class_weight="balanced", **comunes))
 
 
 def evaluar(columnas, base: pd.DataFrame, prueba: pd.DataFrame) -> tuple:
