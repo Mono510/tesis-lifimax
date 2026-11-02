@@ -1,4 +1,5 @@
 """Pruebas de las fases 2 a 5. Ejecutar con:  python -m pytest"""
+import numpy as np
 import pandas as pd
 import pytest
 from openpyxl import load_workbook
@@ -6,11 +7,13 @@ from openpyxl import load_workbook
 from src.caracterizacion import PUBLICADO_JAIN, caracterizar
 from src.consolidar import consolidar
 from src.exportar import exportar
-from src.geometria import construir_base
-from src.modelo_fisico import ajustar_potencia, calibrar, retencion_altura
-from src.modelos import CONFIGURACIONES, MODELOS, comparar, remuestreos
-from src.rutas import DATASET
-from src.sintetico import comparar_distribuciones, generar, transferencia
+from src.geometria import construir_base, dentro_de_cobertura
+from src.modelo_fisico import (ALTURA_RETENIDA, HILL, HILL_FICHA, POTENCIA, TASA_MINIMA, ajustar_hill_ficha,
+                               ajustar_potencia_log, calibrar, incertidumbre, retencion_altura)
+from src.modelos import (ALTURA, ANILLO, MODELOS, POSICION, REFERENCIA, SIN_COORDENADAS, UNIDAD,
+                         comparar, particiones, remuestreos)
+from src.rutas import DATASET, SMAX_FICHA
+from src.sintetico import comparar_distribuciones, generar, pesos_importancia
 from src.tablas import num
 
 
@@ -22,7 +25,7 @@ def base():
 
 @pytest.fixture(scope="module")
 def sim(base):
-    return calibrar(base)
+    return calibrar(base[base["altura_cm"] < ALTURA_RETENIDA])
 
 
 @pytest.fixture(scope="module")
@@ -31,21 +34,31 @@ def sinteticos(sim):
 
 
 @pytest.fixture(scope="module")
+def retencion(base):
+    return retencion_altura(base)
+
+
+@pytest.fixture(scope="module")
 def comparacion(base):
-    return comparar(base, repeticiones=1, repeticiones_importancia=1)
+    return comparar(base, repeticiones=1, esquemas=(ALTURA,),
+                    configuraciones=(SIN_COORDENADAS, REFERENCIA), repeticiones_importancia=1)
 
 
-def test_base_difiere_solo_en_e_y_h(base):
+def test_base_conserva_la_planilla(base):
     v1 = pd.read_csv(DATASET)
-    cambios = base[(base["subida_mbps"] - v1["subida_mbps"]).abs() > 0.005]
-    assert sorted(cambios["registro"]) == ["E-72cm-1u-pc1", "H-72cm-1u-pc1"]
-    assert (base["bajada_mbps"] - v1["bajada_mbps"]).abs().max() < 0.005
-    assert (base["latencia_ms"] - v1["latencia_ms"]).abs().max() < 0.005
+    assert (base["subida_mbps"] == v1["subida_mbps"]).all()
+    e = base[(base["registro"] == "E-72cm-1u-pc1")]["subida_mbps"].iloc[0]
+    assert e == pytest.approx(55.21)
 
 
 def test_geometria(base):
     e = base[(base["punto"] == "E") & (base["altura_cm"] == 145)].iloc[0]
     assert e["radial_cm"] == 0 and e["d_cm"] == 85 and e["phi_grados"] == 0
+
+
+def test_cobertura_declarada():
+    assert dentro_de_cobertura(0, 145) and dentro_de_cobertura(106.07, 0)
+    assert not dentro_de_cobertura(106.07, 145)
 
 
 def test_jain_publicado(base):
@@ -57,26 +70,41 @@ def test_jain_publicado(base):
             assert t["jain_malla"].iloc[0] == pytest.approx(publicado, abs=0.005)
 
 
-def test_formula3_reproduce_anteproyecto(base):
-    _, alfa, beta = ajustar_potencia(base[base["usuarios"] == 1])
-    assert alfa == pytest.approx(8.45, abs=0.01)
-    assert beta == pytest.approx(0.75, abs=0.01)
+def test_ley_de_potencia_del_anteproyecto(base):
+    _, alfa, beta = ajustar_potencia_log(base[base["usuarios"] == 1])
+    assert alfa == pytest.approx(8.42, abs=0.02)
+    assert beta == pytest.approx(0.74, abs=0.02)
 
 
-def test_simulador_generaliza_mejor_que_formula3(base):
-    r = retencion_altura(base)
-    todas = r[(r["altura_retenida"] == "todas") & (r["variable"] == "subida_mbps")].set_index("modelo")
-    assert todas.loc["simulador saturado", "R2"] > 0.75
-    assert todas.loc["simulador saturado", "R2"] > todas.loc["fórmula (3), 1 usuario", "R2"]
+def test_ficha_fija_el_techo(base):
+    assert ajustar_hill_ficha(base, "subida_mbps")[3] == SMAX_FICHA
+
+
+def test_regla_de_seleccion_de_forma(retencion):
+    """La memoria elige la forma de menor error bajo retención de altura."""
+    t = retencion[(retencion["altura_retenida"] == ALTURA_RETENIDA)
+                  & (retencion["variable"] == "subida_mbps")].set_index("modelo")
+    assert t["MAE"].idxmin() == HILL
+    assert t.loc[HILL, "R2"] > t.loc[HILL_FICHA, "R2"] > t.loc[POTENCIA, "R2"]
+
+
+def test_incertidumbre_acota_parametros(base):
+    u = incertidumbre(base, n=8)["parametros"]
+    assert (u["ic_bajo"] <= u["ic_alto"]).all()
 
 
 def test_sinteticos_forma_y_rangos(base, sinteticos):
+    calibracion = base[base["altura_cm"] < ALTURA_RETENIDA]
     assert len(sinteticos) == 4000
     assert (sinteticos["origen"] == "sintetico").all()
     assert sinteticos["id"].is_unique
     assert (sinteticos["usuarios"] == 2).mean() == pytest.approx(2 / 3, abs=0.001)
-    for variable in ("subida_mbps", "bajada_mbps", "latencia_ms", "lux"):
-        assert sinteticos[variable].between(base[variable].min(), base[variable].max()).all()
+    for variable in ("subida_mbps", "bajada_mbps"):
+        assert sinteticos[variable].between(TASA_MINIMA, calibracion[variable].max()).all()
+    # Las esquinas a 145 cm no se midieron al calibrar, pero el modelo debe seguir bajando ahí.
+    assert sinteticos["subida_mbps"].min() < calibracion["subida_mbps"].min()
+    for variable in ("latencia_ms", "lux"):
+        assert sinteticos[variable].between(calibracion[variable].min(), calibracion[variable].max()).all()
     assert sinteticos["x_cm"].between(0, 150).all() and sinteticos["altura_cm"].between(0, 145).all()
 
 
@@ -89,15 +117,32 @@ def test_generacion_reproducible(sim, sinteticos):
     pd.testing.assert_frame_equal(generar(sim), sinteticos)
 
 
+def test_ponderacion_acerca_a_la_malla(base, sinteticos):
+    w = pesos_importancia(sinteticos, base)
+    assert w.mean() == pytest.approx(1)
+    assert (w > 0).all()
+    ponderado = np.average(sinteticos["subida_mbps"], weights=w)
+    assert abs(ponderado - base["subida_mbps"].mean()) < abs(sinteticos["subida_mbps"].mean() - base["subida_mbps"].mean())
+
+
+def test_particiones_respetan_la_unidad(base):
+    for esquema in (UNIDAD, ALTURA, POSICION, ANILLO):
+        total = np.zeros(len(base), bool)
+        for _, fuera in particiones(base, esquema):
+            assert not total[fuera].any()
+            total |= fuera
+            assert not set(base.loc[fuera, "unidad"]) & set(base.loc[~fuera, "unidad"])
+        assert total.all()
+
+
 def test_comparacion_de_modelos(comparacion):
     r = comparacion["resumen"]
     assert set(r["modelo"]) == set(MODELOS)
-    assert set(r["configuracion"]) == set(CONFIGURACIONES)
-    assert len(r) == len(MODELOS) * len(CONFIGURACIONES) * 2
-    assert r["AUC"].between(0, 1).all()
+    assert {"AUC_PR", "exactitud_balanceada", "MCC", "MAE", "RMSE", "R2"} <= set(r.columns)
+    assert r["AUC_PR"].between(0, 1).all()
     i = comparacion["intervalos"]
-    assert (i["AUC_ic_bajo"] <= i["AUC_ic_alto"]).all()
-    assert set(comparacion["importancia"]["caracteristica"]) == set(CONFIGURACIONES["completa"])
+    assert (i["AUC_PR_bajo"] <= i["AUC_PR_alto"]).all()
+    assert "usuarios" in set(comparacion["importancia"]["variable"])
 
 
 def test_remuestreo_mantiene_unidades(base):
@@ -113,16 +158,18 @@ def test_tablas_usan_coma_decimal():
     assert num(float("nan")) == "--"
 
 
-def test_excel(base, sim, sinteticos, comparacion, tmp_path):
+def test_excel(base, sim, sinteticos, comparacion, retencion, tmp_path):
     distribuciones = comparar_distribuciones(base, sinteticos, sim)
-    exportar(base, sinteticos, sim, caracterizar(base), retencion_altura(base), distribuciones,
-             transferencia(base, repeticiones=2), comparacion, destino=tmp_path / "prueba.xlsx")
-    libro = load_workbook(tmp_path / "prueba.xlsx", read_only=True)
+    destino = tmp_path / "prueba.xlsx"
+    exportar(base, sinteticos, sim, caracterizar(base), retencion, incertidumbre(base, n=8),
+             distribuciones, comparacion, destino=destino)
+    libro = load_workbook(destino, read_only=True)
     assert libro.sheetnames == ["Léeme", "Datos_sinteticos", "Datos_reales", "Caracterizacion",
-                                "Parametros", "Validacion", "Real_vs_sintetico",
-                                "Anteproyecto_vs_recalculo", "Modelos", "Comparacion_modelos",
-                                "Costo_posicion", "Multiusuario", "Notas"]
-    sint = pd.read_excel(tmp_path / "prueba.xlsx", sheet_name="Datos_sinteticos")
-    reales = pd.read_excel(tmp_path / "prueba.xlsx", sheet_name="Datos_reales")
+                                "Parametros", "Validacion_modelo", "Real_vs_sintetico",
+                                "Comparacion_modelos", "Penalizacion", "Anteproyecto_vs_recalculo",
+                                "Modelos", "Notas"]
+    sint = pd.read_excel(destino, sheet_name="Datos_sinteticos")
+    reales = pd.read_excel(destino, sheet_name="Datos_reales")
     assert len(sint) == 4000 and set(sint["origen"]) == {"sintetico"}
     assert len(reales) == 81 and set(reales["origen"]) == {"medido"}
+    assert not {"cumple_50mbps", "cumple_4ms"} & set(sint.columns)

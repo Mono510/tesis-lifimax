@@ -1,13 +1,13 @@
-"""Fase 2, objetivo O2. Caracterización espacial del enlace e inequidad.
+"""Fase 2, objetivo específico 2. Caracterización espacial del enlace e inequidad.
 
-Entrega correlaciones, ANOVA, índice de Jain y el contraste de cada variable con
-su umbral IMT-2020. Jain se controla contra los valores publicados en LATINCOM.
+Entrega correlaciones, ANOVA, índice de Jain y la posición de cada variable frente a su
+valor de referencia. Jain se controla contra los valores publicados en LATINCOM.
 """
 import numpy as np
 import pandas as pd
 from scipy import stats
 
-from .rutas import UMBRAL_BAJADA, UMBRAL_LATENCIA, UMBRAL_SUBIDA
+from .rutas import REFERENCIA_BAJADA, REFERENCIA_SUBIDA
 
 ALTURAS = [0, 72, 145]
 PUBLICADO_JAIN = {"bajada_mbps": {0: 0.838, 72: 0.712, 145: 0.604},
@@ -58,20 +58,24 @@ def equidad(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(filas)
 
 
-def conformidad(df: pd.DataFrame) -> pd.DataFrame:
-    """Margen de cada variable frente a su umbral. La latencia se cumple por debajo."""
+def referencia(df: pd.DataFrame) -> pd.DataFrame:
+    """Cuántos registros superan cada valor de referencia. La latencia no se contrasta."""
     filas = []
-    for variable, umbral, cumple in (
-        ("subida_mbps", UMBRAL_SUBIDA, df["subida_mbps"] >= UMBRAL_SUBIDA),
-        ("bajada_mbps", UMBRAL_BAJADA, df["bajada_mbps"] >= UMBRAL_BAJADA),
-        ("latencia_ms", UMBRAL_LATENCIA, df["latencia_ms"] <= UMBRAL_LATENCIA),
-    ):
-        filas.append({"variable": variable, "umbral_imt2020": umbral,
-                      "registros_que_cumplen": int(cumple.sum()), "registros": len(df),
-                      "porcentaje": 100 * cumple.mean(), "media": df[variable].mean(),
-                      "desviacion": df[variable].std(), "coef_variacion":
-                      df[variable].std() / df[variable].mean()})
+    for variable, valor in (("subida_mbps", REFERENCIA_SUBIDA), ("bajada_mbps", REFERENCIA_BAJADA)):
+        supera = df[variable] >= valor
+        filas.append({"variable": variable, "referencia": valor,
+                      "registros_que_superan": int(supera.sum()), "registros": len(df),
+                      "porcentaje": 100 * supera.mean(), "media": df[variable].mean(),
+                      "desviacion": df[variable].std(),
+                      "coef_variacion": df[variable].std() / df[variable].mean()})
     return pd.DataFrame(filas)
+
+
+def cobertura(df: pd.DataFrame) -> pd.DataFrame:
+    """Subida medida dentro y fuera del cono declarado por el fabricante."""
+    return (df.groupby("dentro_cobertura", as_index=False)
+            .agg(registros=("subida_mbps", "size"), subida_media=("subida_mbps", "mean"),
+                 subida_min=("subida_mbps", "min"), subida_max=("subida_mbps", "max")))
 
 
 def por_zona(df: pd.DataFrame) -> pd.DataFrame:
@@ -82,4 +86,4 @@ def por_zona(df: pd.DataFrame) -> pd.DataFrame:
 
 def caracterizar(df: pd.DataFrame) -> dict:
     return {"correlaciones": correlaciones(df), "anova": anova(df), "equidad": equidad(df),
-            "conformidad": conformidad(df), "por_zona": por_zona(df)}
+            "referencia": referencia(df), "cobertura": cobertura(df), "por_zona": por_zona(df)}

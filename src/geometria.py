@@ -1,17 +1,13 @@
-"""Fase 2, objetivo O2. Base de análisis con descriptores geométricos.
+"""Fase 2, objetivo específico 2. Base de análisis con descriptores geométricos.
 
-Parte del conjunto consolidado y toma latencia, subida y bajada de las matrices
-de la campaña (Datos Lifimax.txt, idénticas al notebook Practica1.ipynb). La
-única diferencia con lifimax_v1.csv es la subida de E y H a 72 cm con un PC.
+Parte del conjunto consolidado, que conserva los valores de la planilla, y agrega los
+descriptores del enlace. No corrige ninguna medición.
 """
 import numpy as np
 import pandas as pd
 
-from .rutas import ALTURA_EMISOR, CENTRO, DATASET, DATASET_V2
-from .verificar import leer_txt
-
-LLAVE = ["altura_cm", "usuarios", "punto", "pc"]
-VARIABLES = ["latencia_ms", "subida_mbps", "bajada_mbps"]
+from .rutas import (ALTURA_EMISOR, CENTRO, DATASET, DATASET_V2, RADIO_COBERTURA, REFERENCIA_SUBIDA,
+                    SEPARACION_COBERTURA)
 
 
 def descriptores(x, y, altura) -> dict:
@@ -31,15 +27,24 @@ def zona(radial) -> np.ndarray:
                      ["centro", "borde"], "esquina")
 
 
+def dentro_de_cobertura(radial, altura) -> np.ndarray:
+    """Indica si el punto cae dentro del cono de cobertura que declara el fabricante."""
+    separacion = ALTURA_EMISOR - np.asarray(altura, float)
+    return np.asarray(radial) <= np.interp(separacion, SEPARACION_COBERTURA, RADIO_COBERTURA)
+
+
+def agregar_geometria(t: pd.DataFrame) -> pd.DataFrame:
+    t = t.copy()
+    for nombre, valores in descriptores(t["x_cm"], t["y_cm"], t["altura_cm"]).items():
+        t[nombre] = valores
+    t["zona"] = zona(t["radial_cm"])
+    t["dentro_cobertura"] = dentro_de_cobertura(t["radial_cm"], t["altura_cm"])
+    return t
+
+
 def construir_base() -> pd.DataFrame:
-    v1 = pd.read_csv(DATASET)
-    txt = leer_txt()
-    base = v1.drop(columns=VARIABLES).merge(txt, on=LLAVE, how="left", validate="1:1")
-    assert base[VARIABLES].notna().all().all(), "Hay mediciones sin valor en las matrices"
-    for nombre, valores in descriptores(base["x_cm"], base["y_cm"], base["altura_cm"]).items():
-        base[nombre] = valores
-    base["zona"] = zona(base["radial_cm"])
-    base["cumple_50mbps"] = base["subida_mbps"] >= 50.0
+    base = agregar_geometria(pd.read_csv(DATASET))
+    base["supera_50mbps"] = base["subida_mbps"] >= REFERENCIA_SUBIDA
     base.to_csv(DATASET_V2, index=False)
     return base
 

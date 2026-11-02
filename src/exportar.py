@@ -10,41 +10,44 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from sklearn.metrics import r2_score
 
-from .modelo_fisico import ajustar_potencia, predecir_potencia, tabla_parametros
-from .modelos import BOSQUE, LIMPIO
-from .rutas import EXCEL_SINTETICO, SALIDA_SINTETICO, SEMILLA, UMBRAL_LATENCIA
-from .sintetico import sesgo_formula3
+from .modelo_fisico import (ALTURA_RETENIDA, ajustar_potencia_log, predecir_potencia_log,
+                            tabla_parametros)
+from .modelos import ALTURA, BOSQUE, REFERENCIA, SIN_COORDENADAS, SINTETICOS
+from .rutas import EXCEL_SINTETICO, SALIDA_SINTETICO, SEMILLA
+from .sintetico import sesgo_potencia
 
 FUENTE = "Arial"
 ENCABEZADO = PatternFill("solid", fgColor="1F3864")
 COLUMNAS_DATOS = ["id", "x_cm", "y_cm", "altura_cm", "usuarios", "radial_cm", "d_cm", "phi_grados",
-                  "psi_grados", "zona", "lux", "latencia_ms", "subida_mbps", "bajada_mbps",
-                  "cumple_50mbps", "cumple_4ms", "origen"]
+                  "psi_grados", "zona", "dentro_cobertura", "lux", "latencia_ms", "subida_mbps",
+                  "bajada_mbps", "supera_50mbps", "origen"]
 
 LEEME = [
     "Datos sintéticos LiFiMAX, versión 1",
     "",
-    "Son observaciones simuladas, no mediciones ni personas. Cada fila representa a un usuario "
-    "hipotético en una posición del recinto. La hoja Datos_reales contiene las 81 mediciones "
-    "de la campaña. Nunca deben mezclarse sin conservar la columna origen.",
+    "Son observaciones simuladas, no mediciones ni personas. Es aumentación basada en modelo y "
+    "no evidencia nueva: la información física disponible sigue siendo la de las 81 mediciones "
+    "de la hoja Datos_reales. Nunca deben mezclarse sin conservar la columna origen.",
     "",
-    "Este conjunto no recupera el que se perdió con el robo del notebook: es uno nuevo, "
-    "generado con el mismo propósito del anteproyecto.",
+    "El modelo que las genera se calibró solo con las mediciones a 0 y 72 cm, que es la "
+    "partición de referencia de la memoria.",
+    "",
+    "Los 50 Mbit/s son una referencia de comparación tomada de ITU-R M.2410 y no un criterio de "
+    "cumplimiento punto a punto. La latencia se reporta de forma descriptiva.",
     "",
     f"Se reproduce exactamente con: python run_all.py (semilla {SEMILLA}).",
     "",
     "Hojas",
     "Datos_sinteticos: las 4.000 observaciones simuladas.",
     "Datos_reales: las 81 mediciones con los mismos descriptores.",
-    "Caracterizacion: correlaciones, ANOVA, equidad y conformidad de las mediciones.",
-    "Parametros: valores calibrados del simulador y de la fórmula (3).",
-    "Validacion: retención de altura y transferencia simulación a realidad.",
-    "Real_vs_sintetico: comparación de distribuciones y sesgo.",
+    "Caracterizacion: correlaciones, ANOVA, equidad y posición frente a la referencia.",
+    "Parametros: valores calibrados, con sus intervalos.",
+    "Validacion_modelo: retención de altura de cada forma del modelo físico-empírico.",
+    "Real_vs_sintetico: distribuciones, ponderación y aporte de los datos sintéticos.",
+    "Comparacion_modelos: desempeño de las tres estrategias, intervalos y costo computacional.",
+    "Penalizacion: qué se pierde sin coordenadas, importancia de variables y cortes.",
     "Anteproyecto_vs_recalculo: cada cifra preliminar frente a la recalculada.",
     "Modelos: para qué y por qué se usa cada modelo.",
-    "Comparacion_modelos: desempeño de los tres modelos, intervalos y costo computacional.",
-    "Costo_posicion: qué se pierde al no conocer la posición e importancia de características.",
-    "Multiusuario: desempeño por carga y por altura en mediciones no usadas.",
     "Notas: puntos a considerar al redactar la memoria.",
     "",
     "Columnas de datos",
@@ -52,96 +55,86 @@ LEEME = [
     "altura_cm: altura del receptor sobre el piso. El emisor está a 230 cm.",
     "radial_cm, d_cm: distancia horizontal al eje del emisor y distancia al emisor.",
     "phi_grados, psi_grados: ángulos de irradiación e incidencia.",
-    "cumple_50mbps, cumple_4ms: umbrales IMT-2020 de subida y latencia (ITU-R M.2410).",
+    "dentro_cobertura: si el punto cae dentro del cono que declara el fabricante.",
+    "supera_50mbps: si la subida alcanza el valor de referencia.",
 ]
 
 MODELOS = [
-    ("Fórmula (3), ley de potencia", "Canal físico-empírico",
+    ("Ley de potencia, ecuación (5.1)", "Modelo físico-empírico",
      "Traducir la geometría a una tasa esperada con pocos parámetros.",
-     "El equipo no entrega métricas de capa física, así que la geometría es lo único que conecta "
-     "el canal con la tasa. Es la propuesta original del anteproyecto y sirve de referencia.",
-     "No tiene tope: cerca del emisor predice tasas que el sistema no alcanza.",
-     "Calculada, solo como comparación"),
-    ("Simulador con saturación", "Canal físico-empírico",
+     "El equipo no entrega métricas de capa física, así que la geometría es lo que conecta el "
+     "canal con la tasa.",
+     "No está acotada: cerca del emisor predice tasas que el sistema no alcanza.",
+     "Comparada, no seleccionada"),
+    ("Hill, ecuación (5.2)", "Modelo físico-empírico",
      "Generar los datos sintéticos.",
-     "Agrega el tope de tasa del equipo a la ley de potencia. Con 81 mediciones no se puede "
-     "entrenar un modelo que generalice, y este permite ampliar la muestra respetando la física.",
-     "Es radialmente simétrico y no explica las asimetrías reales de la sala. Debe validarse el "
-     "cambio frente a la fórmula (3) con el profesor guía.",
-     "Calculado y validado"),
-    ("Regresión lineal y clasificador por umbral", "Línea base",
+     "Agrega el techo de tasa del enlace sobre la potencia de la ecuación (2.1). Con 81 mediciones "
+     "no se puede entrenar un modelo que generalice, y este amplía la muestra de forma controlada.",
+     "Es radialmente simétrico y no explica las asimetrías reales de la sala.",
+     "Seleccionado, con techo libre"),
+    ("Regresión lineal y logística", "Línea base",
      "Fijar el desempeño mínimo que un modelo más complejo debe superar.",
      "Sin línea base no se puede afirmar que el aprendizaje automático aporta algo. Es rápida e "
-     "interpretable y no puede memorizar los datos.",
+     "interpretable.",
      "No captura la caída no lineal con el ángulo ni la saturación.",
      "Comparada, Fase 5"),
     ("Bosque aleatorio", "Ensamble de árboles",
-     "Predecir la tasa de subida y clasificar si cumple 50 Mbit/s.",
-     "Es el candidato principal: captura no linealidades y umbrales sin escalar variables, funciona "
-     "con pocos datos y permite medir la importancia de cada característica.",
+     "Estimar la tasa de subida y clasificarla respecto de la referencia.",
+     "Captura no linealidades sin escalar variables, funciona con pocos datos y permite medir la "
+     "importancia de cada variable.",
      "No extrapola fuera del rango de entrenamiento.",
-     "Comparado y seleccionado, Fase 5"),
-    ("Perceptrón multicapa", "Red neuronal",
-     "Comprobar si un modelo de mayor capacidad mejora el resultado.",
-     "Responde la pregunta de investigación: si más capacidad no mejora la generalización, se "
-     "justifica el modelo más simple con evidencia.",
-     "Requiere más datos y ajuste, y es menos interpretable.",
      "Comparado, Fase 5"),
-    ("Configuración sin posición (lux y latencia)", "Conjunto de características",
-     "Predecir sin conocer dónde está el usuario.",
-     "Es el aporte central de la tesis: el terminal mide lux y latencia sin saber su ubicación. "
-     "Comparada con la configuración con geometría, cuantifica el costo de prescindir de la "
-     "posición.",
+    ("Perceptrón multicapa", "Red neuronal pequeña y regularizada",
+     "Comprobar si un modelo de mayor capacidad mejora el resultado.",
+     "Es parte de lo que la comparación determina: si más capacidad no mejora la generalización, "
+     "se justifica el modelo más simple con evidencia.",
+     "Tiende a sobreajustar con pocos datos y es menos interpretable.",
+     "Comparado, Fase 5"),
+    ("Configuración sin coordenadas", "Conjunto de entradas",
+     "Estimar sin conocer la posición del receptor.",
+     "Es la pregunta de investigación: usa iluminancia, latencia y carga. Comparada con la "
+     "referencia, cuantifica la penalización de prescindir de las coordenadas.",
      "La latencia depende de la contención de acceso, no solo del canal.",
      "Comparada, Fase 5"),
 ]
 
 NOTAS = [
-    ("Subida de E y H a 72 cm con un PC",
-     "Se usan los valores del notebook: E=60,90 y H=55,21 Mbit/s. Las capturas de Speedtest "
-     "registran E=55,21 y H=60,90."),
-    ("Herramienta de medición del throughput",
-     "El anteproyecto declara iperf3 UDP. Las 18 capturas disponibles son de Speedtest y coinciden "
-     "con los datos. Confirmar qué se declara en la memoria."),
-    ("Réplicas",
-     "El anteproyecto declara cinco réplicas por punto en §1 y §3.2, y reconoce su ausencia en §4.9. "
-     "Los datos traen un valor por configuración, así que el ruido del simulador incluye error de "
-     "modelo."),
-    ("Umbral de bajada IMT-2020",
-     "ITU-R M.2410 fija 100 Mbit/s de tasa experimentada en bajada. Ningún registro lo alcanza, "
-     "mientras 11 de 81 cumplen en subida. El argumento de que la subida tiene la mayor brecha no "
-     "se sostiene contra ese umbral: conviene apoyar la selección en los otros criterios."),
-    ("Índices de Jain publicados",
-     "Los valores 0,838, 0,712 y 0,604 se reproducen exactos, pero corresponden a la bajada con dos "
-     "usuarios, no a todo el conjunto."),
-    ("Cambio de modelo",
-     "El simulador agrega un tope de saturación que no está en la ecuación (3) del anteproyecto. "
-     "Conversarlo con el profesor guía antes de incluirlo en la memoria."),
-    ("Tope común",
-     "Se probó un tope separado por carga y no mejoró la retención de altura. Se usa un tope común "
-     "con factor de reparto. La variante se eligió con la misma retención, así que su R² es "
-     "levemente optimista."),
+    ("Base de datos",
+     "Se usan los valores de la planilla, como declara la memoria: E=55,21 y H=60,90 Mbit/s a 72 cm "
+     "con un usuario. Las matrices y el notebook los traen intercambiados, y la captura de H tiene "
+     "fecha y servidor distintos. Queda pendiente el contraste con las capturas originales. Los "
+     "resultados casi no cambian con una u otra base."),
+    ("Techo de tasa",
+     "La ecuación (5.2) fija Smáx en 150 Mbit/s, el valor de la ficha, y con ese valor el modelo falla "
+     "en la altura retenida. Se adopta un techo libre: la tasa medida satura mucho antes, porque la "
+     "prueba cruza un servidor externo y el medio es semidúplex. Es un cambio a lo escrito en la "
+     "Sección 5.3 y conviene conversarlo con el profesor guía."),
+    ("Cono de cobertura",
+     "La Sección 5.1 anula la potencia fuera del campo de visión, pero las mediciones fuera del cono "
+     "declarado no son cero. El modelo no impone esa anulación. Conviene ajustar la redacción."),
+    ("Valor de referencia",
+     "Los 50 Mbit/s son un percentil sobre muchos usuarios, por lo que se habla de superar la "
+     "referencia y no de cumplirla. La latencia no se contrasta con los 4 ms."),
+    ("Afirmación de la Sección 1.2",
+     "Dice que la subida es la variable más lejos de su referencia. Ninguna bajada alcanza los "
+     "100 Mbit/s de ITU-R M.2410, mientras 11 subidas superan 50 Mbit/s. Conviene apoyar la elección "
+     "en la exigencia de las aplicaciones y en la limitación por diseño."),
+    ("Jain en la Sección 3.1",
+     "La memoria cita 0,586 y el recálculo sobre los registros da 0,585, como el anteproyecto."),
+    ("Ponderación por importancia",
+     "Usa solo las posiciones de la malla, que son un dato de diseño, para no filtrar mediciones "
+     "retenidas. Los pesos se recortan en el percentil 99."),
+    ("Validación anidada",
+     "El ciclo interno usa hasta 800 filas sintéticas y elige por error absoluto. Los mismos "
+     "hiperparámetros se usan en regresión y clasificación."),
     ("Latencia",
-     "El simulador no predice la latencia en alturas retenidas (R² negativo). Coincide con el "
-     "anteproyecto: se debe sobre todo a la contención de acceso. Por eso el sintético subestima "
-     "los picos de latencia."),
-    ("Selección del modelo",
-     "El bosque aleatorio supera con claridad a la línea base, pero sus intervalos frente al "
-     "perceptrón incluyen el cero en R² y AUC con sintéticos: no se puede afirmar que sea mejor. "
-     "Se selecciona por interpretabilidad y mejor F1 con el mismo desempeño. El perceptrón no usa "
-     "pesos de clase, así que su F1 parte en desventaja."),
-    ("Hiperparámetros",
-     "Se fijaron con validación cruzada interna sobre sintéticos, sin usar mediciones. Regularizar "
-     "el bosque cambió las cifras de transferencia respecto de la versión anterior del Excel."),
-    ("Estabilidad de la validación",
-     "Hay solo 11 mediciones sobre 50 Mbit/s, así que R² y AUC cambian bastante según el sorteo. "
-     "Por eso se reporta media y desviación: una corrida aislada puede dar una cifra mucho mejor o "
-     "peor. El F1 depende además del corte de probabilidad de 0,5."),
+     "El modelo no predice la latencia en alturas retenidas: depende sobre todo de la contención de "
+     "acceso al medio. Por eso el conjunto sintético subestima sus picos."),
+    ("Sin réplicas",
+     "Hay un valor por configuración, así que el ruido del modelo incluye error de modelo."),
     ("Malla y volumen",
-     "El porcentaje sobre 50 Mbit/s del volumen continuo no es comparable directamente con el 14 %: "
-     "la malla real tiene 4 de 9 puntos en esquinas, y estas pesan mucho menos en el área. "
-     "La comparación justa es la fila remuestreada en la malla, que queda por debajo del valor "
-     "real porque el simulador es simétrico y no alcanza los bordes medidos sobre 50 Mbit/s."),
+     "El porcentaje sobre 50 Mbit/s del volumen continuo no es comparable con el de la malla, que "
+     "concentra puntos en las esquinas. La comparación justa es la fila ponderada o la remuestreada."),
 ]
 
 
@@ -215,37 +208,36 @@ def hoja_leeme(libro):
     hoja["A1"].font = Font(name=FUENTE, size=13, bold=True)
 
 
-def contraste(reales, carac, distribuciones, transferencia_t, resumen) -> pd.DataFrame:
+def contraste(reales, carac, distribuciones, resumen) -> pd.DataFrame:
     """Cada cifra preliminar del anteproyecto frente a su recálculo."""
     uno = reales[reales["usuarios"] == 1]
     equidad = carac["equidad"]
+
     def j(variable, altura):
         t = equidad[(equidad["usuarios"] == 2) & (equidad["variable"] == variable)]
         return t.loc[t["altura_cm"] == altura, "jain_malla"].iloc[0]
-    def tr(protocolo, caracteristicas, columna):
-        t = transferencia_t[(transferencia_t["protocolo"].str.contains(protocolo))
-                            & (transferencia_t["caracteristicas"] == caracteristicas)]
+
+    def evaluado(configuracion, columna):
+        t = resumen[(resumen["esquema"] == ALTURA) & (resumen["regimen"] == SINTETICOS)
+                    & (resumen["modelo"] == BOSQUE) & (resumen["configuracion"] == configuracion)]
         return t[columna].iloc[0]
-    def limpio(configuracion, columna):
-        t = resumen[(resumen["protocolo"] == LIMPIO) & (resumen["modelo"] == BOSQUE)
-                    & (resumen["configuracion"] == configuracion)]
-        return t[columna].iloc[0]
+
     def r(usuarios):
         t = reales[reales["usuarios"] == usuarios]
         return t["radial_cm"].corr(t["subida_mbps"])
-    p = ajustar_potencia(uno)
-    pred = predecir_potencia(p, uno)
-    todos = predecir_potencia(ajustar_potencia(reales), reales)
-    t1, t2 = uno[uno["altura_cm"] < 145], uno[uno["altura_cm"] == 145]
-    ret = predecir_potencia(ajustar_potencia(t1), t2)
+
+    p = ajustar_potencia_log(uno)
+    pred = predecir_potencia_log(p, uno)
+    todos = predecir_potencia_log(ajustar_potencia_log(reales), reales)
+    t1, t2 = uno[uno["altura_cm"] < ALTURA_RETENIDA], uno[uno["altura_cm"] == ALTURA_RETENIDA]
+    ret = predecir_potencia_log(ajustar_potencia_log(t1), t2)
     zona = uno.groupby("zona")["subida_mbps"].mean()
-    sesgo = sesgo_formula3(reales)
-    optimista = "optimista"
+    sesgo = sesgo_potencia(reales)
     filas = [
         ("Registros sobre 50 Mbit/s (%)", 14, 100 * (reales["subida_mbps"] >= 50).mean(),
          "Sobre las 81 mediciones."),
-        ("Subida media en el centro (Mbit/s)", 66, zona["centro"], "Un usuario."),
-        ("Subida media en bordes (Mbit/s)", 39, zona["borde"], "Un usuario."),
+        ("Subida media en el centro (Mbit/s)", 66, zona["centro"], "Un usuario, valores de planilla."),
+        ("Subida media en bordes (Mbit/s)", 39, zona["borde"], "Un usuario, valores de planilla."),
         ("Subida media en esquinas (Mbit/s)", 13.5, zona["esquina"], "Un usuario."),
         ("Pearson radial y subida, 1 usuario", -0.74, r(1), ""),
         ("Pearson radial y subida, 2 usuarios", -0.82, r(2), ""),
@@ -254,29 +246,25 @@ def contraste(reales, carac, distribuciones, transferencia_t, resumen) -> pd.Dat
         ("Jain a 145 cm", 0.604, j("bajada_mbps", 145), "Corresponde a bajada con 2 usuarios."),
         ("Jain de subida a 0 cm", 0.74, j("subida_mbps", 0), "Corresponde a 2 usuarios."),
         ("Jain de subida a 145 cm", 0.585, j("subida_mbps", 145), "Corresponde a 2 usuarios."),
-        ("Fórmula (3): alfa", 8.45, p[1], "Ajuste en log, 1 usuario."),
-        ("Fórmula (3): beta", 0.75, p[2], "Ajuste en log, 1 usuario."),
-        ("Fórmula (3): R² sobre el conjunto", 0.80,
+        ("Ley de potencia: alfa", 8.45, p[1], "Ajuste en log, 1 usuario, valores de planilla."),
+        ("Ley de potencia: beta", 0.75, p[2], "Ajuste en log, 1 usuario, valores de planilla."),
+        ("Ley de potencia: R² sobre el conjunto", 0.80,
          r2_score(np.log(reales["subida_mbps"]), np.log(todos)), "En log con los 81 registros."),
-        ("Fórmula (3): R² sobre el conjunto, en Mbit/s", 0.80,
-         r2_score(uno["subida_mbps"], pred), "En Mbit/s, 1 usuario: el ajuste log castiga el centro."),
-        ("Retención de 145 cm: R²", 0.97,
-         r2_score(np.log(t2["subida_mbps"]), np.log(ret)), "En log, 1 usuario."),
+        ("Ley de potencia: R² en Mbit/s", 0.80, r2_score(uno["subida_mbps"], pred),
+         "En Mbit/s, 1 usuario: el ajuste log castiga el centro."),
+        ("Retención de 145 cm: R²", 0.97, r2_score(np.log(t2["subida_mbps"]), np.log(ret)),
+         "En log, 1 usuario."),
         ("Retención de 145 cm: R² en Mbit/s", 0.97, r2_score(t2["subida_mbps"], ret),
-         "En Mbit/s, 1 usuario: sobreestima el centro al no tener tope."),
-        ("Sintético sobre 50 Mbit/s (%), fórmula (3)", 47, sesgo["pct_sobre_50"],
-         f"Muestreo uniforme sin tope; llega a {sesgo['maximo']:.0f} Mbit/s."),
-        ("Sintético sobre 50 Mbit/s (%), este conjunto", 47,
-         distribuciones.loc[1, "pct_sobre_50"], "Baja al incluir el tope y el ruido."),
-        ("Simulación a realidad: R²", 0.84, limpio("geometría", "R2"),
-         "Protocolo limpio, simulador sin la altura evaluada."),
-        ("Simulación a realidad: R², versión optimista", 0.84, tr(optimista, "con geometría", "R2"),
-         "El simulador ya vio las mediciones evaluadas."),
-        ("Simulación a realidad: AUC", 0.96, limpio("geometría", "AUC"), "Protocolo limpio."),
-        ("Clasificación sin posición: AUC", 0.99, limpio("sin posición", "AUC"),
-         "Protocolo limpio."),
-        ("Clasificación sin posición: AUC, versión optimista", 0.99,
-         tr(optimista, "sin posición", "AUC"), "El simulador ya vio las mediciones evaluadas."),
+         "En Mbit/s, 1 usuario: sobreestima el centro al no tener techo."),
+        ("Sintético sobre 50 Mbit/s (%), ley de potencia", 47, sesgo["pct_sobre_50"],
+         f"Muestreo uniforme sin techo; llega a {sesgo['maximo']:.0f} Mbit/s."),
+        ("Sintético sobre 50 Mbit/s (%), este conjunto", 47, distribuciones.loc[1, "pct_sobre_50"],
+         "Baja al incluir el techo."),
+        ("Simulación a realidad: R²", 0.84, evaluado(REFERENCIA, "R2"),
+         "Modelo físico recalibrado sin la altura evaluada."),
+        ("Simulación a realidad: AUC", 0.96, evaluado(REFERENCIA, "AUC"), "Mismo protocolo."),
+        ("Clasificación sin coordenadas: AUC", 0.99, evaluado(SIN_COORDENADAS, "AUC"),
+         "Mismo protocolo; incluye la carga como entrada."),
     ]
     t = pd.DataFrame(filas, columns=["cifra", "anteproyecto", "recalculado", "lectura"])
     diferencia = (t["recalculado"] - t["anteproyecto"]).abs() / t["anteproyecto"].abs()
@@ -286,51 +274,54 @@ def contraste(reales, carac, distribuciones, transferencia_t, resumen) -> pd.Dat
     return t
 
 
-def exportar(reales, sinteticos, sim, carac, retencion, distribuciones, transferencia_t,
-             comparacion: dict, destino=EXCEL_SINTETICO) -> pd.DataFrame:
-    medidos = reales.rename(columns={"registro": "id"}).assign(
-        origen="medido", cumple_4ms=reales["latencia_ms"] <= UMBRAL_LATENCIA)
+def exportar(reales, sinteticos, sim, carac, retencion, incerteza, distribuciones, comparacion: dict,
+             destino=EXCEL_SINTETICO) -> pd.DataFrame:
+    medidos = reales.rename(columns={"registro": "id"}).assign(origen="medido")
     for columna in ("radial_cm", "d_cm", "phi_grados", "psi_grados"):
         medidos[columna] = medidos[columna].round(2)
-    tabla_contraste = contraste(reales, carac, distribuciones, transferencia_t,
-                                comparacion["resumen"])
+    tabla_contraste = contraste(reales, carac, distribuciones, comparacion["resumen"])
+    calibracion = reales[reales["altura_cm"] < ALTURA_RETENIDA]
 
     libro = Workbook()
     hoja_leeme(libro)
     hoja_datos(libro, "Datos_sinteticos", sinteticos[COLUMNAS_DATOS])
     hoja_datos(libro, "Datos_reales", medidos[COLUMNAS_DATOS])
     hoja_tablas(libro, "Caracterizacion", [
-        ("Conformidad con IMT-2020", carac["conformidad"]),
+        ("Posición frente a los valores de referencia", carac["referencia"]),
+        ("Subida dentro y fuera del cono de cobertura declarado", carac["cobertura"]),
         ("Equidad de Jain", carac["equidad"]),
         ("Promedios por zona", carac["por_zona"]),
         ("ANOVA", carac["anova"]),
         ("Correlaciones de Pearson", carac["correlaciones"]),
     ])
-    hoja_tablas(libro, "Parametros", [("Parámetros calibrados", tabla_parametros(sim, reales))])
-    hoja_tablas(libro, "Validacion", [
-        ("Transferencia simulación a realidad, bosque aleatorio evaluado en las 81 mediciones. "
-         "Medias de repeticiones con distinto sorteo", transferencia_t),
-        ("Retención de altura, en las unidades de cada variable", retencion),
+    hoja_tablas(libro, "Parametros", [
+        ("Hill con techo libre, calibrado en 0 y 72 cm, con intervalos por remuestreo de unidades",
+         incerteza["parametros"]),
+        ("Modelo usado para generar los datos sintéticos", tabla_parametros(sim, calibracion)),
     ])
-    hoja_tablas(libro, "Real_vs_sintetico", [("Distribuciones", distribuciones)])
+    hoja_tablas(libro, "Validacion_modelo", [("Retención de altura, en las unidades de cada variable", retencion)])
+    hoja_tablas(libro, "Real_vs_sintetico", [
+        ("Distribuciones", distribuciones),
+        ("Sintéticos ponderados menos sin ponderar", comparacion["ponderacion"]),
+        ("Sintéticos menos solo mediciones", comparacion["aporte_sinteticos"]),
+    ])
+    hoja_tablas(libro, "Comparacion_modelos", [
+        ("Métricas en mediciones retenidas, media de repeticiones", comparacion["resumen"]),
+        ("Intervalos al 95 % del promedio de predicciones, remuestreando unidades experimentales",
+         comparacion["intervalos"]),
+        ("Bosque aleatorio menos cada modelo", comparacion["entre_modelos"]),
+        ("Hiperparámetros elegidos por el ciclo interno", comparacion["hiperparametros"]),
+        ("Costo computacional e interpretabilidad", comparacion["costo"]),
+    ])
+    hoja_tablas(libro, "Penalizacion", [
+        ("Configuración de referencia menos sin coordenadas", comparacion["penalizacion"]),
+        ("Importancia por permutación en la altura retenida", comparacion["importancia"]),
+        ("Desempeño por carga y altura", comparacion["desglose"]),
+    ])
     hoja_tablas(libro, "Anteproyecto_vs_recalculo", [("Cifras preliminares", tabla_contraste)])
     hoja_texto(libro, "Modelos",
                ["modelo", "tipo", "para_que", "por_que_se_usa", "limitacion", "estado"],
                MODELOS, [30, 22, 40, 60, 45, 24])
-    hoja_tablas(libro, "Comparacion_modelos", [
-        ("Métricas en mediciones no usadas, media de repeticiones", comparacion["resumen"]),
-        ("Intervalos al 95 % del promedio de predicciones, remuestreando unidades experimentales",
-         comparacion["intervalos"]),
-        ("Diferencias entre modelos, significativas si su intervalo excluye el cero",
-         comparacion["entre_modelos"]),
-        ("Costo computacional e interpretabilidad", comparacion["costo"]),
-    ])
-    hoja_tablas(libro, "Costo_posicion", [
-        ("Costo de prescindir de la posición", comparacion["costo_posicion"]),
-        ("Importancia por permutación del bosque aleatorio en la altura retenida",
-         comparacion["importancia"]),
-    ])
-    hoja_tablas(libro, "Multiusuario", [("Desempeño por carga y altura", comparacion["desglose"])])
     hoja_texto(libro, "Notas", ["tema", "detalle"], NOTAS, [32, 110])
     SALIDA_SINTETICO.mkdir(parents=True, exist_ok=True)
     libro.save(destino)

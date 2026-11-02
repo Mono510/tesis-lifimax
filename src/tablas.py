@@ -2,13 +2,17 @@
 import numpy as np
 import pandas as pd
 
-from .modelos import BOSQUE, CONFIGURACIONES, LIMPIO, MEDIDO, MODELOS
+from .modelo_fisico import ALTURA_RETENIDA, ALTURAS, HILL, HILL_FICHA, POTENCIA
+from .modelos import (ALTURA, ANILLO, CONFIGURACIONES, ESQUEMAS, MEDICIONES, MODELO_SELECCIONADO, MODELOS,
+                      POSICION, REFERENCIA, SIN_COORDENADAS, SINTETICOS, UNIDAD)
 from .rutas import TABLAS
 
 AVISO = "% Generado por src/tablas.py. No editar a mano."
-NOMBRE_ZONA = {"sin posición": "Sin posición", "geometría": "Geometría", "completa": "Completa"}
-NOMBRE_VARIABLE = {"subida_mbps": "Subida (Mbit/s)", "bajada_mbps": "Bajada (Mbit/s)",
-                   "latencia_ms": "Latencia (ms)", "lux": "Iluminancia (lux)"}
+NOMBRE_ESQUEMA = {UNIDAD: "Unidad experimental", ALTURA: "Altura", POSICION: "Posición", ANILLO: "Anillo"}
+ORDEN_ESQUEMAS = {e: i for i, e in enumerate(ESQUEMAS)}
+NOMBRE_VARIABLE = {"radial_cm": "Distancia radial", "altura_cm": "Altura", "d_cm": "Distancia al emisor",
+                   "phi_grados": "Ángulo de irradiación", "usuarios": "Carga", "lux": "Iluminancia",
+                   "latencia_ms": "Latencia"}
 
 
 def num(x, decimales: int = 2) -> str:
@@ -18,8 +22,8 @@ def num(x, decimales: int = 2) -> str:
     return f"$-${texto}" if x < 0 and float(f"{x:.{decimales}f}") != 0 else texto
 
 
-def intervalo(bajo, alto) -> str:
-    return f"[{num(bajo)}; {num(alto)}]"
+def intervalo(bajo, alto, decimales: int = 2) -> str:
+    return f"[{num(bajo, decimales)}; {num(alto, decimales)}]"
 
 
 def tabular(columnas: str, encabezado: list, filas: list) -> str:
@@ -33,117 +37,214 @@ def escribir(nombre: str, contenido: str):
     (TABLAS / f"{nombre}.tex").write_text(contenido, encoding="utf-8")
 
 
-def tabla_conformidad(c: pd.DataFrame) -> str:
-    nombres = {"subida_mbps": "Subida", "bajada_mbps": "Bajada", "latencia_ms": "Latencia"}
-    unidades = {"subida_mbps": "Mbit/s", "bajada_mbps": "Mbit/s", "latencia_ms": "ms"}
-    filas = [[nombres[r.variable], f"{num(r.umbral_imt2020, 0)} {unidades[r.variable]}",
-              f"{r.registros_que_cumplen} de {r.registros}", f"{num(r.porcentaje, 1)} \\%",
+def tabla_referencia(c: pd.DataFrame) -> str:
+    nombres = {"subida_mbps": "Subida", "bajada_mbps": "Bajada"}
+    filas = [[nombres[r.variable], f"{num(r.referencia, 0)} Mbit/s",
+              f"{r.registros_que_superan} de {r.registros}", f"{num(r.porcentaje, 1)} \\%",
               num(r.media, 1), num(r.coef_variacion)] for r in c.itertuples()]
-    return tabular("lcccccc"[:6], ["Variable", "Umbral", "Cumplen", "Porcentaje", "Media",
-                                   "Coef.~de variación"], filas)
+    return tabular("lccccc", ["Variable", "Referencia", "La alcanzan", "Porcentaje", "Media",
+                              "Coef.~de variación"], filas)
 
 
-def tabla_retencion(r: pd.DataFrame) -> str:
+def tabla_zonas(z: pd.DataFrame) -> str:
     filas = []
-    orden = [("simulador saturado", "subida_mbps", "Simulador con saturación, subida"),
-             ("simulador saturado", "bajada_mbps", "Simulador con saturación, bajada"),
-             ("simulador saturado", "lux", "Modelo empírico, iluminancia"),
-             ("simulador saturado", "latencia_ms", "Modelo empírico, latencia"),
-             ("fórmula (3), todos", "subida_mbps", "Fórmula (3), subida, todos los registros"),
-             ("fórmula (3), 1 usuario", "subida_mbps", "Fórmula (3), subida, 1 usuario")]
-    for modelo, variable, etiqueta in orden:
-        t = r[(r["modelo"] == modelo) & (r["variable"] == variable)].set_index("altura_retenida")
+    for zona in ("centro", "borde", "esquina"):
+        fila = [zona.capitalize()]
+        for usuarios in (1, 2):
+            for altura in ALTURAS:
+                t = z[(z["usuarios"] == usuarios) & (z["altura_cm"] == altura) & (z["zona"] == zona)]
+                fila.append(num(t["subida_mbps"].iloc[0], 1))
+        filas.append(fila)
+    return tabular("lcccccc", ["Zona", "1 usuario, 0 cm", "72 cm", "145 cm", "2 usuarios, 0 cm",
+                               "72 cm", "145 cm"], filas)
+
+
+def tabla_equidad(e: pd.DataFrame) -> str:
+    filas = []
+    dos = e[e["usuarios"] == 2]
+    for altura in ALTURAS:
+        s = dos[(dos["altura_cm"] == altura) & (dos["variable"] == "subida_mbps")].iloc[0]
+        b = dos[(dos["altura_cm"] == altura) & (dos["variable"] == "bajada_mbps")].iloc[0]
+        filas.append([f"{altura} cm", num(s["jain_malla"], 3), num(s["jain_entre_pc_medio"], 3),
+                      num(b["jain_malla"], 3), num(b["jain_entre_pc_medio"], 3)])
+    return tabular("lcccc", ["Altura", "Subida, malla", "Subida, entre PC", "Bajada, malla",
+                             "Bajada, entre PC"], filas)
+
+
+def tabla_cobertura(c: pd.DataFrame) -> str:
+    filas = [["Dentro del cono" if r.dentro_cobertura else "Fuera del cono", str(r.registros),
+              num(r.subida_media, 1), num(r.subida_min, 1), num(r.subida_max, 1)] for r in c.itertuples()]
+    return tabular("lcccc", ["Región", "Registros", "Subida media", "Mínima", "Máxima"], filas)
+
+
+def tabla_formas(r: pd.DataFrame) -> str:
+    filas = []
+    for variable, etiqueta in (("subida_mbps", "subida"), ("bajada_mbps", "bajada")):
+        for forma in (POTENCIA, HILL_FICHA, HILL):
+            t = r[(r["modelo"] == forma) & (r["variable"] == variable)].set_index("altura_retenida")
+            filas.append([f"{forma[0].upper()}{forma[1:]}, {etiqueta}",
+                          *[num(t.loc[h, "R2"]) for h in (0, 72, 145, "todas")],
+                          num(t.loc[ALTURA_RETENIDA, "MAE"], 1), num(t.loc[ALTURA_RETENIDA, "RMSE"], 1)])
+    for variable, etiqueta in (("lux", "Modelo empírico, iluminancia"), ("latencia_ms", "Modelo empírico, latencia")):
+        t = r[r["variable"] == variable].set_index("altura_retenida")
         filas.append([etiqueta, *[num(t.loc[h, "R2"]) for h in (0, 72, 145, "todas")],
-                      num(t.loc["todas", "RMSE"], 1)])
-    return tabular("lccccc", ["Modelo y variable", "0 cm", "72 cm", "145 cm", "Conjunto", "RMSE"], filas)
+                      num(t.loc[ALTURA_RETENIDA, "MAE"], 1), num(t.loc[ALTURA_RETENIDA, "RMSE"], 1)])
+    return tabular("lcccccc", ["Modelo y variable", "R² 0 cm", "R² 72 cm", "R² 145 cm", "R² conjunto",
+                               "MAE 145 cm", "RMSE 145 cm"], filas)
+
+
+def tabla_parametros_hill(p: pd.DataFrame) -> str:
+    nombres = {"m": "Orden lambertiano efectivo $m$", "ln_x0": "$\\ln x_0$", "gamma": "Pendiente $\\gamma$",
+               "techo_mbps": "Techo $S_{\\max}$ (Mbit/s)", "reparto_2u": "Factor de reparto con dos usuarios"}
+    filas = [[nombres[r.parametro], num(r.valor), intervalo(r.ic_bajo, r.ic_alto)] for r in p.itertuples()]
+    return tabular("lcc", ["Parámetro", "Valor", "IC 95 \\%"], filas)
 
 
 def tabla_distribuciones(d: pd.DataFrame) -> str:
-    nombres = ["Medido", "Sintético, volumen continuo", "Sintético, malla"]
-    filas = [[n, num(r.subida_media, 1), num(r.subida_mediana, 1), num(r.pct_sobre_50, 1),
-              num(r.pct_sobre_50_1u, 1), num(r.pct_sobre_50_2u, 1), num(r.latencia_mediana, 0)]
+    nombres = ["Medido", "Sintético, volumen continuo", "Sintético, ponderado", "Sintético, malla"]
+    filas = [[n, num(r.subida_media, 1), num(r.pct_sobre_50, 1), num(r.pct_sobre_50_1u, 1),
+              num(r.pct_sobre_50_2u, 1), num(r.bajada_media, 1), num(r.latencia_media, 1)]
              for n, r in zip(nombres, d.itertuples())]
-    return tabular("lcccccc", ["Conjunto", "Media", "Mediana", "\\% $\\geq$ 50", "1 usuario",
-                               "2 usuarios", "Latencia"], filas)
+    return tabular("lcccccc", ["Conjunto", "Subida media", "\\% $\\geq$ 50", "1 usuario", "2 usuarios",
+                               "Bajada media", "Latencia media"], filas)
 
 
-def tabla_modelos(resumen: pd.DataFrame, ic: pd.DataFrame) -> str:
+def elegir(t: pd.DataFrame, **filtros) -> pd.Series:
+    for columna, valor in filtros.items():
+        t = t[t[columna] == valor]
+    return t.iloc[0]
+
+
+def tabla_modelos(resumen, ic, esquema: str = ALTURA) -> str:
+    filas = []
+    for configuracion in (SIN_COORDENADAS, REFERENCIA):
+        for modelo in MODELOS:
+            clave = dict(esquema=esquema, regimen=SINTETICOS, configuracion=configuracion, modelo=modelo)
+            s, i = elegir(resumen, **clave), elegir(ic, **clave)
+            filas.append([configuracion.capitalize(), modelo.capitalize(), num(s["MAE"], 1),
+                          intervalo(i["MAE_bajo"], i["MAE_alto"], 1), num(s["RMSE"], 1), num(s["R2"]),
+                          num(s["AUC_PR"]), intervalo(i["AUC_PR_bajo"], i["AUC_PR_alto"]),
+                          num(s["exactitud_balanceada"]), num(s["MCC"])])
+    return tabular("llcccccccc", ["Configuración", "Modelo", "MAE", "IC 95 \\%", "RMSE", "R²", "AUC-PR",
+                                  "IC 95 \\%", "Exact. bal.", "MCC"], filas)
+
+
+def tabla_generalizacion(resumen) -> str:
+    filas = []
+    for esquema in ESQUEMAS:
+        for regimen in (SINTETICOS, MEDICIONES):
+            fila = [NOMBRE_ESQUEMA[esquema], regimen.capitalize()]
+            for configuracion in (SIN_COORDENADAS, REFERENCIA):
+                s = elegir(resumen, esquema=esquema, regimen=regimen, configuracion=configuracion,
+                           modelo=MODELO_SELECCIONADO)
+                fila += [num(s["MAE"], 1), num(s["R2"]), num(s["AUC_PR"]), num(s["MCC"])]
+            filas.append(fila)
+    return tabular("llcccccccc", ["Partición", "Entrenamiento", "MAE s/c", "R² s/c", "AUC-PR s/c", "MCC s/c",
+                                  "MAE ref.", "R² ref.", "AUC-PR ref.", "MCC ref."], filas)
+
+
+def tabla_entradas(resumen) -> str:
     filas = []
     for configuracion in CONFIGURACIONES:
-        for modelo in MODELOS:
-            def elegir(t, protocolo):
-                return t[(t["protocolo"] == protocolo) & (t["configuracion"] == configuracion)
-                         & (t["modelo"] == modelo)].iloc[0]
-            s, m = elegir(resumen, LIMPIO), elegir(resumen, MEDIDO)
-            i = elegir(ic, LIMPIO)
-            filas.append([NOMBRE_ZONA[configuracion], modelo.capitalize(), num(s["R2"]),
-                          intervalo(i["R2_ic_bajo"], i["R2_ic_alto"]), num(s["MAE"], 1), num(s["AUC"]),
-                          intervalo(i["AUC_ic_bajo"], i["AUC_ic_alto"]), num(s["AUC_PR"]), num(s["F1"]),
-                          num(m["R2"]), num(m["AUC"])])
-    return tabular("llccccccccc", ["Config.", "Modelo", "R²", "IC 95 \\%", "MAE", "AUC", "IC 95 \\%",
-                                   "AUC-PR", "F1", "R² med.", "AUC med."], filas)
+        fila = [configuracion.capitalize()]
+        for esquema in (ALTURA, UNIDAD):
+            s = elegir(resumen, esquema=esquema, regimen=SINTETICOS, configuracion=configuracion,
+                       modelo=MODELO_SELECCIONADO)
+            fila += [num(s["MAE"], 1), num(s["AUC_PR"]), num(s["MCC"])]
+        filas.append(fila)
+    return tabular("lcccccc", ["Entradas", "MAE altura", "AUC-PR altura", "MCC altura", "MAE unidad",
+                               "AUC-PR unidad", "MCC unidad"], filas)
 
 
-def tabla_diferencias(t: pd.DataFrame, primera: str) -> str:
+def filas_diferencia(t: pd.DataFrame, etiqueta) -> list:
     filas = []
-    for r in t[t["protocolo"] == LIMPIO].to_dict("records"):
-        filas.append([str(r[primera]).capitalize(), num(r["dif_R2"]),
-                      intervalo(r["dif_R2_ic_bajo"], r["dif_R2_ic_alto"]),
-                      "sí" if r["significativa_R2"] else "no", num(r["dif_AUC"]),
-                      intervalo(r["dif_AUC_ic_bajo"], r["dif_AUC_ic_alto"]),
-                      "sí" if r["significativa_AUC"] else "no"])
+    for _, r in t.iterrows():
+        filas.append([etiqueta(r), num(r["dif_MAE"], 1), intervalo(r["MAE_bajo"], r["MAE_alto"], 1),
+                      num(r["dif_AUC_PR"]), intervalo(r["AUC_PR_bajo"], r["AUC_PR_alto"]),
+                      num(r["dif_MCC"]), intervalo(r["MCC_bajo"], r["MCC_alto"])])
     return filas
 
 
+ENCABEZADO_DIF = ["$\\Delta$MAE", "IC 95 \\%", "$\\Delta$AUC-PR", "IC 95 \\%", "$\\Delta$MCC", "IC 95 \\%"]
+
+
+def por_esquema(t: pd.DataFrame) -> pd.DataFrame:
+    return t.assign(_o=t["esquema"].map(ORDEN_ESQUEMAS)).sort_values("_o", kind="stable")
+
+
+def tabla_penalizacion(t: pd.DataFrame) -> str:
+    s = por_esquema(t[(t["modelo"] == MODELO_SELECCIONADO) & (t["regimen"] == SINTETICOS)])
+    return tabular("lcccccc", ["Partición"] + ENCABEZADO_DIF,
+                   filas_diferencia(s, lambda r: NOMBRE_ESQUEMA[r["esquema"]]))
+
+
 def tabla_entre_modelos(t: pd.DataFrame) -> str:
-    t = t.assign(par=t["configuracion"].str.capitalize() + ", frente a "
-                 + t["comparacion"].str.replace(f"{BOSQUE} menos ", "", regex=False))
-    return tabular("lcccccc", ["Configuración y modelo", "$\\Delta$R²", "IC 95 \\%", "Excluye 0",
-                               "$\\Delta$AUC", "IC 95 \\%", "Excluye 0"], tabla_diferencias(t, "par"))
+    s = por_esquema(t[t["regimen"] == SINTETICOS])
+    return tabular("lcccccc", ["Partición, configuración y modelo"] + ENCABEZADO_DIF, filas_diferencia(
+        s, lambda r: f"{NOMBRE_ESQUEMA[r['esquema']]}, {r['configuracion']}, frente a {r['frente_a']}"))
 
 
-def tabla_costo_posicion(t: pd.DataFrame) -> str:
-    return tabular("lcccccc", ["Modelo", "$\\Delta$R²", "IC 95 \\%", "Excluye 0", "$\\Delta$AUC",
-                               "IC 95 \\%", "Excluye 0"], tabla_diferencias(t, "modelo"))
+def tabla_aporte(t: pd.DataFrame) -> str:
+    s = por_esquema(t[t["modelo"] == MODELO_SELECCIONADO])
+    return tabular("lcccccc", ["Partición y configuración"] + ENCABEZADO_DIF, filas_diferencia(
+        s, lambda r: f"{NOMBRE_ESQUEMA[r['esquema']]}, {r['configuracion']}"))
+
+
+def tabla_ponderacion(t: pd.DataFrame) -> str:
+    return tabular("lcccccc", ["Configuración"] + ENCABEZADO_DIF,
+                   filas_diferencia(t, lambda r: r["configuracion"].capitalize()))
 
 
 def tabla_importancia(t: pd.DataFrame) -> str:
-    nombres = {"radial_cm": "Distancia radial", "altura_cm": "Altura", "d_cm": "Distancia al emisor",
-               "phi_grados": "Ángulo de irradiación", "usuarios": "Usuarios", "lux": "Iluminancia",
-               "latencia_ms": "Latencia"}
-    filas = [[NOMBRE_ZONA[r.configuracion], nombres[r.caracteristica], num(r.caida_R2), num(r.caida_AUC)]
-             for r in t.sort_values(["configuracion", "caida_R2"], ascending=[False, False]).itertuples()]
-    return tabular("llcc", ["Configuración", "Característica", "Caída de R²", "Caída de AUC"], filas)
+    orden = t.sort_values(["configuracion", "aumento_MAE"], ascending=[False, False])
+    filas = [[r.configuracion.capitalize(), NOMBRE_VARIABLE[r.variable], num(r.aumento_MAE),
+              num(r.caida_AUC_PR)] for r in orden.itertuples()]
+    return tabular("llcc", ["Configuración", "Variable", "Aumento de MAE", "Caída de AUC-PR"], filas)
 
 
 def tabla_desglose(d: pd.DataFrame) -> str:
-    t = d[(d["modelo"] == BOSQUE) & d["configuracion"].isin(["completa", "sin posición"])]
+    t = d[(d["modelo"] == MODELO_SELECCIONADO) & d["configuracion"].isin([REFERENCIA, SIN_COORDENADAS])]
     filas = []
     for (corte, valor), g in t.groupby(["corte", "valor"], sort=False):
         c = g.set_index("configuracion")
-        etiqueta = f"{valor} usuario(s)" if corte == "usuarios" else f"{valor} cm"
-        filas.append([etiqueta, str(c.loc["completa", "registros"]), str(c.loc["completa", "positivos"]),
-                      num(c.loc["completa", "R2"]), num(c.loc["completa", "AUC"]),
-                      num(c.loc["sin posición", "R2"]), num(c.loc["sin posición", "AUC"])])
-    return tabular("lcccccc", ["Corte", "Registros", "Positivos", "R² completa", "AUC completa",
-                               "R² sin posición", "AUC sin posición"], filas)
+        etiqueta = (("1 usuario" if valor == 1 else "2 usuarios") if corte == "usuarios" else f"{valor} cm")
+        filas.append([etiqueta, str(c.loc[REFERENCIA, "registros"]), str(c.loc[REFERENCIA, "sobre_50"]),
+                      num(c.loc[REFERENCIA, "MAE"], 1), num(c.loc[REFERENCIA, "R2"]),
+                      num(c.loc[SIN_COORDENADAS, "MAE"], 1), num(c.loc[SIN_COORDENADAS, "R2"])])
+    return tabular("lcccccc", ["Corte", "Registros", "Sobre 50", "MAE referencia", "R² referencia",
+                               "MAE sin coord.", "R² sin coord."], filas)
+
+
+def tabla_costo(c: pd.DataFrame) -> str:
+    filas = [[r.modelo.capitalize(), num(r.entrenamiento_s), num(r.prediccion_ms_por_1000, 1),
+              r.interpretabilidad] for r in c.itertuples()]
+    return tabular("lccl", ["Modelo", "Entrenamiento (s)", "Predicción (ms por 1.000)", "Interpretabilidad"], filas)
 
 
 def tabla_contraste(c: pd.DataFrame) -> str:
     def valor(x):
         return num(x, 1) if abs(x) >= 10 else num(x)
-    filas = [[r.cifra.replace("%", "\\%").replace("R²", "R\\textsuperscript{2}"), valor(r.anteproyecto),
-              valor(r.recalculado), r.estado] for r in c.itertuples()]
+    filas = [[r.cifra.replace("%", "\\%"), valor(r.anteproyecto), valor(r.recalculado), r.estado]
+             for r in c.itertuples()]
     return tabular("lccl", ["Cifra", "Anteproyecto", "Recalculado", "Estado"], filas)
 
 
-def generar_tablas(carac: dict, retencion, distribuciones, comparacion: dict, contraste):
-    escribir("conformidad", tabla_conformidad(carac["conformidad"]))
-    escribir("retencion", tabla_retencion(retencion))
+def generar_tablas(carac: dict, retencion, incerteza: dict, distribuciones, comparacion: dict, contraste):
+    escribir("referencia", tabla_referencia(carac["referencia"]))
+    escribir("zonas", tabla_zonas(carac["por_zona"]))
+    escribir("equidad", tabla_equidad(carac["equidad"]))
+    escribir("cobertura", tabla_cobertura(carac["cobertura"]))
+    escribir("formas", tabla_formas(retencion))
+    escribir("parametros", tabla_parametros_hill(incerteza["parametros"]))
     escribir("distribuciones", tabla_distribuciones(distribuciones))
     escribir("modelos", tabla_modelos(comparacion["resumen"], comparacion["intervalos"]))
+    escribir("generalizacion", tabla_generalizacion(comparacion["resumen"]))
+    escribir("entradas", tabla_entradas(comparacion["resumen"]))
+    escribir("penalizacion", tabla_penalizacion(comparacion["penalizacion"]))
     escribir("entre_modelos", tabla_entre_modelos(comparacion["entre_modelos"]))
-    escribir("costo_posicion", tabla_costo_posicion(comparacion["costo_posicion"]))
+    escribir("aporte", tabla_aporte(comparacion["aporte_sinteticos"]))
+    escribir("ponderacion", tabla_ponderacion(comparacion["ponderacion"]))
     escribir("importancia", tabla_importancia(comparacion["importancia"]))
     escribir("desglose", tabla_desglose(comparacion["desglose"]))
+    escribir("costo", tabla_costo(comparacion["costo"]))
     escribir("contraste", tabla_contraste(contraste))

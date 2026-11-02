@@ -9,48 +9,48 @@ from src.consolidar import consolidar
 from src.exportar import exportar
 from src.figuras import generar_figuras
 from src.geometria import construir_base
-from src.modelo_fisico import calibrar, retencion_altura
+from src.modelo_fisico import ALTURA_RETENIDA, calibrar, incertidumbre, retencion_altura
 from src.modelos import comparar
 from src.rutas import EXCEL_SINTETICO
-from src.sintetico import comparar_distribuciones, generar, transferencia
+from src.sintetico import comparar_distribuciones, generar
 from src.tablas import generar_tablas
 from src.verificar import verificar
 
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
-    print("== Fase 1. Consolidación (O1) ==")
+    print("== Fase 1. Consolidación (objetivo 1) ==")
     df = consolidar()
     print(f"{len(df)} registros, {df['unidad'].nunique()} unidades experimentales\n")
-    print("== Fase 1. Verificación (O1) ==")
+    print("== Fase 1. Verificación (objetivo 1) ==")
     verificar()
 
-    print("== Fase 2. Geometría y caracterización (O2) ==")
+    print("== Fase 2. Geometría y caracterización (objetivo 2) ==")
     base = construir_base()
     carac = caracterizar(base)
-    print(carac["conformidad"].round(2).to_string(index=False), "\n")
+    print(carac["referencia"].round(2).to_string(index=False), "\n")
 
-    print("== Fase 3. Simulador calibrado (O3 y O4) ==")
-    sim = calibrar(base)
+    print("== Fase 3. Modelo físico-empírico (objetivos 3 y 4) ==")
     retencion = retencion_altura(base)
-    print(retencion[retencion["altura_retenida"] == "todas"].round(3).to_string(index=False), "\n")
+    print(retencion[retencion["variable"] == "subida_mbps"].round(3).to_string(index=False), "\n")
+    incerteza = incertidumbre(base)
+    print(incerteza["parametros"].round(3).to_string(index=False), "\n")
 
-    print("== Fase 4. Datos sintéticos y transferencia (O5) ==")
+    print("== Fase 4. Datos sintéticos (objetivo 5) ==")
+    # La partición de referencia de la memoria calibra solo con 0 y 72 cm.
+    sim = calibrar(base[base["altura_cm"] < ALTURA_RETENIDA])
     sinteticos = generar(sim)
     distribuciones = comparar_distribuciones(base, sinteticos, sim)
-    trans = transferencia(base)
     print(distribuciones.round(2).T.to_string(header=False), "\n")
-    print(trans.round(3).to_string(index=False), "\n")
 
-    print("== Fase 5. Comparación de modelos (O6 y O7) ==")
+    print("== Fase 5. Comparación de estrategias (objetivos 6 y 7) ==")
     comparacion = comparar(base)
     print(comparacion["resumen"].round(3).to_string(index=False), "\n")
-    print(comparacion["entre_modelos"].round(3).to_string(index=False), "\n")
-    print(comparacion["costo_posicion"].round(3).to_string(index=False), "\n")
+    print(comparacion["penalizacion"].round(3).to_string(index=False), "\n")
 
-    contraste = exportar(base, sinteticos, sim, carac, retencion, distribuciones, trans, comparacion)
+    contraste = exportar(base, sinteticos, sim, carac, retencion, incerteza, distribuciones, comparacion)
     print(contraste.drop(columns="lectura").round(3).to_string(index=False), "\n")
-    generar_tablas(carac, retencion, distribuciones, comparacion, contraste)
+    generar_tablas(carac, retencion, incerteza, distribuciones, comparacion, contraste)
     generar_figuras(base, sinteticos, sim, comparacion)
     print(f"Excel: {EXCEL_SINTETICO}")
 
