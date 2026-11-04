@@ -9,10 +9,10 @@ from src.consolidar import consolidar
 from src.exportar import exportar
 from src.figuras import generar_figuras
 from src.geometria import construir_base
-from src.modelo_fisico import ALTURA_RETENIDA, calibrar, incertidumbre, retencion_altura
+from src.modelo_fisico import ALTURA_RETENIDA, calibrar, incertidumbre, parametros_formas, retencion_altura
 from src.modelos import comparar
 from src.rutas import EXCEL_SINTETICO
-from src.sintetico import comparar_distribuciones, generar
+from src.sintetico import comparar_distribuciones, comparar_variables, generar
 from src.tablas import generar_tablas
 from src.verificar import verificar
 
@@ -35,6 +35,7 @@ def main() -> None:
     print(retencion[retencion["variable"] == "subida_mbps"].round(3).to_string(index=False), "\n")
     incerteza = incertidumbre(base)
     print(incerteza["parametros"].round(3).to_string(index=False), "\n")
+    parametros = parametros_formas(base)
 
     print("== Fase 4. Datos sintéticos (objetivo 5) ==")
     # La partición de referencia de la memoria calibra solo con 0 y 72 cm.
@@ -42,6 +43,8 @@ def main() -> None:
     sinteticos = generar(sim)
     distribuciones = comparar_distribuciones(base, sinteticos, sim)
     print(distribuciones.round(2).T.to_string(header=False), "\n")
+    variables = comparar_variables(base, sinteticos)
+    print(variables.round(3).to_string(index=False), "\n")
 
     print("== Fase 5. Comparación de estrategias (objetivos 6 y 7) ==")
     comparacion = comparar(base)
@@ -50,7 +53,7 @@ def main() -> None:
 
     contraste = exportar(base, sinteticos, sim, carac, retencion, incerteza, distribuciones, comparacion)
     print(contraste.drop(columns="lectura").round(3).to_string(index=False), "\n")
-    generar_tablas(carac, retencion, incerteza, distribuciones, comparacion, contraste)
+    generar_tablas(carac, retencion, incerteza, distribuciones, comparacion, contraste, parametros, sim, variables)
     generar_figuras(base, sinteticos, sim, comparacion)
     print(f"Excel: {EXCEL_SINTETICO}")
 

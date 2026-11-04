@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.ticker import FuncFormatter
 
-from .modelo_fisico import ALTURAS, HILL, HILL_FICHA, POTENCIA, formas, metricas
+from .modelo_fisico import ALTURAS, HILL, HILL_FICHA, POTENCIA, ajustar_medias, formas, medias, metricas
 from .modelos import ALTURA, LINEA_BASE, MODELOS, BOSQUE, PERCEPTRON, REFERENCIA, SIN_COORDENADAS, SINTETICOS
 from .rutas import FIGURES, REFERENCIA_SUBIDA, SEMILLA
 from .sintetico import pesos_importancia, posiciones_malla, simular
@@ -16,6 +16,12 @@ SERIES = {0: "#2a78d6", 72: "#eb6834", 145: "#1baf7a"}
 COLOR_MODELO = {LINEA_BASE: "#eb6834", BOSQUE: "#2a78d6", PERCEPTRON: "#1baf7a"}
 MARCA_MODELO = {LINEA_BASE: "s", BOSQUE: "o", PERCEPTRON: "^"}
 TINTA, TINTA_SUAVE, REJILLA = "#0b0b0b", "#52514e", "#e4e3df"
+EMPIRICO = "modelo empírico"
+ARCHIVO_MODELO = {POTENCIA: "modelo_potencia", HILL_FICHA: "modelo_hill_ficha", HILL: "modelo_hill_libre"}
+# Separa en el eje de la distancia radial los puntos de cada altura, que comparten radio.
+DESPLAZAMIENTO = {0: -4, 72: 0, 145: 4}
+TASAS = (("subida_mbps", "Subida"), ("bajada_mbps", "Bajada"))
+EMPIRICOS = (("lux", "Iluminancia", "lx", "modelo_iluminancia"), ("latencia_ms", "Latencia", "ms", "modelo_latencia"))
 
 
 def estilo():
@@ -38,14 +44,26 @@ def guardar(figura, nombre: str):
     plt.close(figura)
 
 
-def predicho_vs_medido(base: pd.DataFrame):
-    """Cada altura se predice con un ajuste que no la vio."""
+def predicciones_retenidas(base: pd.DataFrame) -> pd.DataFrame:
+    """Cada altura se predice con ajustes que no la vieron: las tres formas y los modelos empíricos."""
     partes = []
     for altura in ALTURAS:
         fuera = base["altura_cm"] == altura
-        pred = formas(base[~fuera], base[fuera], "subida_mbps")
-        partes.append(pd.DataFrame({"altura": altura, "medido": base.loc[fuera, "subida_mbps"].values, **pred}))
-    t = pd.concat(partes)
+        tr, te = base[~fuera], base[fuera]
+        comun = {"altura": altura, "radial": te["radial_cm"].values + DESPLAZAMIENTO[altura]}
+        for variable, _ in TASAS:
+            partes.append(pd.DataFrame({**comun, "variable": variable, "medido": te[variable].values,
+                                        **formas(tr, te, variable)}))
+        empiricos = medias(ajustar_medias(tr), te)
+        for variable, *_ in EMPIRICOS:
+            partes.append(pd.DataFrame({**comun, "variable": variable, "medido": te[variable].values,
+                                        EMPIRICO: empiricos[variable].values}))
+    return pd.concat(partes, ignore_index=True)
+
+
+def predicho_vs_medido(p: pd.DataFrame):
+    """Resumen de las tres formas para la subida."""
+    t = p[p["variable"] == "subida_mbps"]
     figura, ejes = plt.subplots(1, 3, figsize=(7.4, 2.9), sharex=True, sharey=True)
     limite = 160
     for eje, forma in zip(ejes, (POTENCIA, HILL_FICHA, HILL)):
@@ -61,6 +79,55 @@ def predicho_vs_medido(base: pd.DataFrame):
     ejes[0].set_ylabel("Subida predicha (Mbit/s)")
     ejes[2].legend(loc="upper left", fontsize=7)
     guardar(figura, "predicho_vs_medido")
+
+
+def dispersion(eje, t: pd.DataFrame, columna: str, limite: float, nombre: str, unidad: str):
+    """Predicho frente a medido, coloreado por la altura retenida."""
+    eje.plot([0, limite], [0, limite], color=TINTA_SUAVE, lw=1, ls="--", label="Predicción perfecta")
+    for altura, g in t.groupby("altura"):
+        eje.scatter(g["medido"], g[columna].clip(upper=limite), s=18, color=SERIES[altura],
+                    edgecolor="white", linewidth=0.5, label=f"Retenida: {altura} cm")
+    r2 = metricas(t["medido"], t[columna])["R2"]
+    eje.set_title(f"{nombre}\nR² = {r2:.2f}".replace(".", ","), fontsize=8.5, color=TINTA, loc="left")
+    eje.set_xlim(0, limite)
+    eje.set_ylim(0, limite)
+    eje.set_xlabel(f"{nombre} medida ({unidad})")
+    eje.set_ylabel(f"{nombre} predicha ({unidad})")
+
+
+def error_radial(eje, t: pd.DataFrame, columna: str, unidad: str, tope: float):
+    """Medido menos predicho según la distancia al eje del emisor."""
+    eje.axhline(0, color=TINTA_SUAVE, lw=1, ls="--")
+    for altura, g in t.groupby("altura"):
+        eje.scatter(g["radial"], (g["medido"] - g[columna]).clip(-tope, tope), s=18, color=SERIES[altura],
+                    edgecolor="white", linewidth=0.5)
+    eje.set_ylim(-tope * 1.05, tope * 1.05)
+    eje.set_xticks([0, 75, 106])
+    eje.set_title("Error según la posición", fontsize=8.5, color=TINTA, loc="left")
+    eje.set_xlabel("Distancia radial (cm)")
+    eje.set_ylabel(f"Medido − predicho ({unidad})")
+    decimal_con_coma(eje.yaxis)
+
+
+def por_modelo(p: pd.DataFrame):
+    """Una figura por forma de la tasa: subida, bajada y el error de la subida según el radio."""
+    for forma, archivo in ARCHIVO_MODELO.items():
+        figura, ejes = plt.subplots(1, 3, figsize=(7.6, 2.7))
+        for eje, (variable, nombre) in zip(ejes, TASAS):
+            dispersion(eje, p[p["variable"] == variable], forma, 160, nombre, "Mbit/s")
+        error_radial(ejes[2], p[p["variable"] == "subida_mbps"], forma, "Mbit/s", 80)
+        ejes[0].legend(loc="upper left", fontsize=6.5)
+        figura.tight_layout()
+        guardar(figura, archivo)
+    for variable, nombre, unidad, archivo in EMPIRICOS:
+        t = p[p["variable"] == variable]
+        limite = float(np.ceil(1.05 * max(t["medido"].max(), t[EMPIRICO].max()) / 10) * 10)
+        figura, ejes = plt.subplots(1, 2, figsize=(5.6, 2.7))
+        dispersion(ejes[0], t, EMPIRICO, limite, nombre, unidad)
+        error_radial(ejes[1], t, EMPIRICO, unidad, float(np.abs(t["medido"] - t[EMPIRICO]).max()))
+        ejes[0].legend(loc="upper left", fontsize=6.5)
+        figura.tight_layout()
+        guardar(figura, archivo)
 
 
 def acumulada(x, pesos=None) -> tuple:
@@ -91,6 +158,30 @@ def distribuciones(base: pd.DataFrame, sinteticos: pd.DataFrame, sim: dict):
     guardar(figura, "distribuciones")
 
 
+def distribuciones_variables(base: pd.DataFrame, sinteticos: pd.DataFrame):
+    """Distribución acumulada de cada variable generada frente a la medida."""
+    pesos = pesos_importancia(sinteticos, base)
+    variables = (("subida_mbps", "Subida (Mbit/s)"), ("bajada_mbps", "Bajada (Mbit/s)"),
+                 ("lux", "Iluminancia (lx)"), ("latencia_ms", "Latencia (ms)"))
+    figura, ejes = plt.subplots(2, 2, figsize=(7, 4.8), sharey=True)
+    for eje, (variable, nombre) in zip(ejes.flat, variables):
+        curvas = (("Medido (81 registros)", base[variable].values, None, TINTA, 2, "-"),
+                  ("Sintético ponderado", sinteticos[variable].values, pesos, "#2a78d6", 1.5, "-"),
+                  ("Sintético sin ponderar", sinteticos[variable].values, None, "#eb6834", 1.5, "--"))
+        for etiqueta, x, w, color, ancho, linea in curvas:
+            xs, ys = acumulada(x.astype(float), w)
+            eje.step(xs, ys, where="post", color=color, lw=ancho, ls=linea, label=etiqueta)
+        eje.set_title(nombre.split(" (")[0], fontsize=9, color=TINTA, loc="left")
+        eje.set_xlabel(nombre)
+        eje.set_ylim(0, 1.02)
+        decimal_con_coma(eje.yaxis)
+    for eje in ejes[:, 0]:
+        eje.set_ylabel("Proporción acumulada")
+    ejes[0, 0].legend(loc="lower right", fontsize=7)
+    figura.tight_layout()
+    guardar(figura, "distribuciones_variables")
+
+
 def comparacion_modelos(intervalos: pd.DataFrame):
     """MAE y AUC-PR en dos paneles con su propio eje, con intervalos al 95 %."""
     t = intervalos[(intervalos["esquema"] == ALTURA) & (intervalos["regimen"] == SINTETICOS)]
@@ -119,6 +210,9 @@ def comparacion_modelos(intervalos: pd.DataFrame):
 
 def generar_figuras(base, sinteticos, sim, comparacion: dict):
     estilo()
-    predicho_vs_medido(base)
+    p = predicciones_retenidas(base)
+    predicho_vs_medido(p)
+    por_modelo(p)
     distribuciones(base, sinteticos, sim)
+    distribuciones_variables(base, sinteticos)
     comparacion_modelos(comparacion["intervalos"])

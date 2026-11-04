@@ -189,10 +189,19 @@ def metricas(y, pred) -> dict:
             "RMSE": mean_squared_error(y, pred) ** 0.5}
 
 
+AJUSTES = {POTENCIA: (potencia, ajustar_potencia), HILL_FICHA: (hill, ajustar_hill_ficha),
+           HILL: (hill, ajustar_hill)}
+
+
 def formas(tr: pd.DataFrame, te: pd.DataFrame, variable: str) -> dict:
-    return {POTENCIA: predecir(potencia, ajustar_potencia(tr, variable), te),
-            HILL_FICHA: predecir(hill, ajustar_hill_ficha(tr, variable), te),
-            HILL: predecir(hill, ajustar_hill(tr, variable), te)}
+    return {modelo: predecir(forma, ajuste(tr, variable), te) for modelo, (forma, ajuste) in AJUSTES.items()}
+
+
+def parametros_formas(df: pd.DataFrame) -> dict:
+    """Parámetros de cada forma calibrados sin la altura retenida, para subida y bajada."""
+    tr = df[df["altura_cm"] != ALTURA_RETENIDA]
+    return {(modelo, variable): ajuste(tr, variable) for modelo, (_, ajuste) in AJUSTES.items()
+            for variable in ("subida_mbps", "bajada_mbps")}
 
 
 def retencion_altura(df: pd.DataFrame) -> pd.DataFrame:

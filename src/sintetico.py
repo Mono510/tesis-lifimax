@@ -136,6 +136,36 @@ def comparar_distribuciones(reales: pd.DataFrame, sinteticos: pd.DataFrame, sim:
     ])
 
 
+def distribucion_acumulada(x, pesos, puntos) -> np.ndarray:
+    orden = np.argsort(x)
+    acumulado = np.r_[0, np.cumsum(pesos[orden])] / pesos.sum()
+    return acumulado[np.searchsorted(x[orden], puntos, side="right")]
+
+
+def distancia_ks(x, y, pesos_y=None) -> float:
+    """Máxima diferencia entre las distribuciones acumuladas de x e y, con pesos opcionales en y."""
+    pesos_y = np.ones(len(y)) if pesos_y is None else pesos_y
+    puntos = np.union1d(x, y)
+    return float(np.abs(distribucion_acumulada(x, np.ones(len(x)), puntos)
+                        - distribucion_acumulada(y, pesos_y, puntos)).max())
+
+
+def comparar_variables(reales: pd.DataFrame, sinteticos: pd.DataFrame) -> pd.DataFrame:
+    """Media y distancia de Kolmogorov-Smirnov de cada variable generada frente a la medida.
+
+    La distancia es descriptiva: las mediciones no son independientes, así que no se
+    acompaña de un valor p.
+    """
+    pesos = pesos_importancia(sinteticos, reales)
+    filas = []
+    for v in ("subida_mbps", "bajada_mbps", "lux", "latencia_ms"):
+        x, y = reales[v].values.astype(float), sinteticos[v].values.astype(float)
+        filas.append({"variable": v, "media_medida": x.mean(), "media_ponderada": np.average(y, weights=pesos),
+                      "media_sin_ponderar": y.mean(), "ks_ponderada": distancia_ks(x, y, pesos),
+                      "ks_sin_ponderar": distancia_ks(x, y)})
+    return pd.DataFrame(filas)
+
+
 def sesgo_potencia(reales: pd.DataFrame, n: int = 200_000) -> dict:
     """Muestreo uniforme con la ley de potencia sin techo, como el conjunto preliminar."""
     rng = np.random.default_rng(SEMILLA)

@@ -5,7 +5,7 @@ import pandas as pd
 from .modelo_fisico import ALTURA_RETENIDA, ALTURAS, HILL, HILL_FICHA, POTENCIA
 from .modelos import (ALTURA, ANILLO, CONFIGURACIONES, ESQUEMAS, MEDICIONES, MODELO_SELECCIONADO, MODELOS,
                       POSICION, REFERENCIA, SIN_COORDENADAS, SINTETICOS, UNIDAD)
-from .rutas import TABLAS
+from .rutas import SMAX_FICHA, TABLAS
 
 AVISO = "% Generado por src/tablas.py. No editar a mano."
 NOMBRE_ESQUEMA = {UNIDAD: "Unidad experimental", ALTURA: "Altura", POSICION: "Posición", ANILLO: "Anillo"}
@@ -26,10 +26,20 @@ def intervalo(bajo, alto, decimales: int = 2) -> str:
     return f"[{num(bajo, decimales)}; {num(alto, decimales)}]"
 
 
-def tabular(columnas: str, encabezado: list, filas: list) -> str:
+def tabular_bloques(columnas: str, encabezado: list, bloques: list) -> str:
+    """Tabla con una regla entre cada bloque de filas."""
+    cuerpo = []
+    for i, filas in enumerate(bloques):
+        if i:
+            cuerpo.append("\\midrule")
+        cuerpo += [" & ".join(f) + " \\\\" for f in filas]
     return "\n".join([AVISO, f"\\begin{{tabular}}{{{columnas}}}", "\\toprule",
-                      " & ".join(encabezado) + " \\\\", "\\midrule",
-                      *[" & ".join(f) + " \\\\" for f in filas], "\\bottomrule", "\\end{tabular}", ""])
+                      " & ".join(encabezado) + " \\\\", "\\midrule", *cuerpo,
+                      "\\bottomrule", "\\end{tabular}", ""])
+
+
+def tabular(columnas: str, encabezado: list, filas: list) -> str:
+    return tabular_bloques(columnas, encabezado, [filas])
 
 
 def escribir(nombre: str, contenido: str):
@@ -93,11 +103,65 @@ def tabla_formas(r: pd.DataFrame) -> str:
                                "MAE 145 cm", "RMSE 145 cm"], filas)
 
 
+NOMBRES_HILL = {"m": "Orden lambertiano efectivo $m$", "ln_x0": "$\\ln x_0$", "gamma": "Pendiente $\\gamma$",
+                "techo_mbps": "Techo $S_{\\max}$ (Mbit/s)", "reparto_2u": "Factor de reparto con dos usuarios"}
+NOMBRES_POTENCIA = ["Constante $k$ (Mbit/s)", "Exponente del ángulo $\\alpha$", "Exponente de la distancia $\\beta$",
+                    "Factor de reparto con dos usuarios"]
+NOMBRES_LUX = ["Valor máximo (lx)", "Ancho a nivel del piso (cm)", "Aumento del ancho por cm de altura",
+               "Forma de la caída"]
+NOMBRES_LATENCIA = ["Constante, en log ms", "Coeficiente del log de la subida", "Cambio con dos usuarios",
+                    "Cambio de pendiente con dos usuarios"]
+PRUEBAS = [("$R^2$ con 0 cm retenida", 0, "R2"), ("$R^2$ con 72 cm retenida", 72, "R2"),
+           ("$R^2$ con 145 cm retenida", 145, "R2"), ("$R^2$ de las tres alturas", "todas", "R2"),
+           ("MAE con 145 cm retenida", 145, "MAE"), ("RMSE con 145 cm retenida", 145, "RMSE")]
+
+
 def tabla_parametros_hill(p: pd.DataFrame) -> str:
-    nombres = {"m": "Orden lambertiano efectivo $m$", "ln_x0": "$\\ln x_0$", "gamma": "Pendiente $\\gamma$",
-               "techo_mbps": "Techo $S_{\\max}$ (Mbit/s)", "reparto_2u": "Factor de reparto con dos usuarios"}
-    filas = [[nombres[r.parametro], num(r.valor), intervalo(r.ic_bajo, r.ic_alto)] for r in p.itertuples()]
+    filas = [[NOMBRES_HILL[r.parametro], num(r.valor), intervalo(r.ic_bajo, r.ic_alto)] for r in p.itertuples()]
     return tabular("lcc", ["Parámetro", "Valor", "IC 95 \\%"], filas)
+
+
+def filas_pruebas(r: pd.DataFrame, modelo: str, variables: tuple, unidad: str) -> list:
+    filas = []
+    for etiqueta, altura, metrica in PRUEBAS:
+        valores = [r[(r["modelo"] == modelo) & (r["variable"] == v) & (r["altura_retenida"] == altura)][metrica].iloc[0]
+                   for v in variables]
+        sufijo = "" if metrica == "R2" else f" ({unidad})"
+        filas.append([etiqueta + sufijo, *[num(x, 2 if metrica == "R2" else 1) for x in valores]])
+    return filas
+
+
+def tabla_modelo(r: pd.DataFrame, parametros: dict, forma: str) -> str:
+    """Parámetros calibrados con 0 y 72 cm y pruebas de retención de una forma de la tasa."""
+    tasas = ("subida_mbps", "bajada_mbps")
+    if forma == POTENCIA:
+        nombres = NOMBRES_POTENCIA
+        valores = [[np.exp(p[0]), *p[1:]] for p in (parametros[(forma, v)] for v in tasas)]
+    else:
+        nombres = list(NOMBRES_HILL.values())
+        valores = [parametros[(forma, v)] for v in tasas]
+    filas = [[n, *[num(v[i]) for v in valores]] for i, n in enumerate(nombres)]
+    if forma == HILL_FICHA:
+        filas[3] = [nombres[3], *[f"{num(SMAX_FICHA, 0)} (fijo)"] * 2]
+    return tabular_bloques("lcc", ["Parámetro o prueba", "Subida", "Bajada"],
+                           [filas, filas_pruebas(r, forma, tasas, "Mbit/s")])
+
+
+def tabla_empirico(r: pd.DataFrame, sim: dict, variable: str) -> str:
+    """Parámetros calibrados con 0 y 72 cm y pruebas de retención de un modelo empírico."""
+    nombres, clave, unidad = (NOMBRES_LUX, "lux", "lx") if variable == "lux" else (NOMBRES_LATENCIA, "latencia", "ms")
+    filas = [[n, num(v)] for n, v in zip(nombres, sim[clave])]
+    return tabular_bloques("lc", ["Parámetro o prueba", "Valor"],
+                           [filas, filas_pruebas(r, "modelo empírico", (variable,), unidad)])
+
+
+def tabla_variables(v: pd.DataFrame) -> str:
+    nombres = {"subida_mbps": "Subida (Mbit/s)", "bajada_mbps": "Bajada (Mbit/s)", "lux": "Iluminancia (lx)",
+               "latencia_ms": "Latencia (ms)"}
+    filas = [[nombres[r.variable], num(r.media_medida, 1), num(r.media_ponderada, 1), num(r.media_sin_ponderar, 1),
+              num(r.ks_ponderada), num(r.ks_sin_ponderar)] for r in v.itertuples()]
+    return tabular("lccccc", ["Variable", "Media medida", "Media ponderada", "Media sin ponderar",
+                              "KS ponderada", "KS sin ponderar"], filas)
 
 
 def tabla_distribuciones(d: pd.DataFrame) -> str:
@@ -229,14 +293,20 @@ def tabla_contraste(c: pd.DataFrame) -> str:
     return tabular("lccl", ["Cifra", "Anteproyecto", "Recalculado", "Estado"], filas)
 
 
-def generar_tablas(carac: dict, retencion, incerteza: dict, distribuciones, comparacion: dict, contraste):
+def generar_tablas(carac: dict, retencion, incerteza: dict, distribuciones, comparacion: dict, contraste,
+                   parametros: dict, sim: dict, variables):
     escribir("referencia", tabla_referencia(carac["referencia"]))
     escribir("zonas", tabla_zonas(carac["por_zona"]))
     escribir("equidad", tabla_equidad(carac["equidad"]))
     escribir("cobertura", tabla_cobertura(carac["cobertura"]))
     escribir("formas", tabla_formas(retencion))
+    for forma, archivo in ((POTENCIA, "modelo_potencia"), (HILL_FICHA, "modelo_hill_ficha"), (HILL, "modelo_hill_libre")):
+        escribir(archivo, tabla_modelo(retencion, parametros, forma))
+    escribir("modelo_iluminancia", tabla_empirico(retencion, sim, "lux"))
+    escribir("modelo_latencia", tabla_empirico(retencion, sim, "latencia_ms"))
     escribir("parametros", tabla_parametros_hill(incerteza["parametros"]))
     escribir("distribuciones", tabla_distribuciones(distribuciones))
+    escribir("variables", tabla_variables(variables))
     escribir("modelos", tabla_modelos(comparacion["resumen"], comparacion["intervalos"]))
     escribir("generalizacion", tabla_generalizacion(comparacion["resumen"]))
     escribir("entradas", tabla_entradas(comparacion["resumen"]))
