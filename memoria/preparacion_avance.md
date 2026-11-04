@@ -43,8 +43,8 @@ La Sección 3.1 mantiene los 66 Mbit/s y el Pearson de −0,74 porque citan lo p
 **Antes de entregar**
 
 - Subir el proyecto a Overleaf.
-- Confirmar la herramienta de medición. Tu comentario en la Sección 4.2 dice que el paper describe iperf3 UDP y que las capturas son de Speedtest.
-- Indicar el instrumento con que se midió la iluminancia, como pide tu comentario en la misma sección.
+- Avisar a tu profesor que la campaña usó Speedtest y ping a google.com, y no iperf3 UDP como describe el paper. La Sección 4.2 ya dice lo que se usó.
+- Agregar el nombre de la aplicación del iPhone 11 y la fuente de luz de la sala, como pide el comentario de la Sección 4.2.
 - Avisar a tu profesor del cambio en Smáx.
 
 **Para el documento final**
@@ -60,7 +60,11 @@ La Sección 3.1 mantiene los 66 Mbit/s y el Pearson de −0,74 porque citan lo p
 
 **¿Los sintéticos son evidencia?** No. Son aumentación basada en modelo: agregan la forma del modelo, no información física. Por eso ayudan al extrapolar y no al interpolar.
 
-**¿Por qué cambiaste Smáx?** Con 150 Mbit/s el R² a 145 cm es de −0,89. Con techo libre sube a 0,69. Los 150 son del enlace aislado, y la prueba cruza un servidor externo sobre un medio semidúplex.
+**¿Por qué cambiaste Smáx?** Con 150 Mbit/s el R² a 145 cm es de −0,89. Con techo libre sube a 0,69. Los 150 son del enlace aislado, y la prueba cruza un servidor externo sobre un medio semidúplex. Además, el plan de internet era de 100 Mbit/s, así que ninguna prueba podía mostrar 150.
+
+**¿El plan de internet limita los resultados?** Limita la bajada: su máximo, 93,72 Mbit/s, está en el tope práctico de un plan de 100, por eso no se contrasta con su referencia. La subida llega como máximo a 72,06 Mbit/s y su referencia es 50, así que el plan no afecta la clasificación.
+
+**¿Por qué sirve el lux si el enlace es infrarrojo?** El lux no mide la señal LiFi, que está a 940 nm, sino la luz visible de la sala. Sirve como pista indirecta de la posición, porque esa luz cambia según dónde está el receptor. Por eso la relación vale para esta sala y habría que volver a aprenderla en otra.
 
 **¿Por qué el techo tiene un intervalo tan ancho?** Porque se calibra sin 145 cm, y ninguna medición de 0 o 72 cm está lo bastante cerca del emisor para fijarlo.
 
@@ -74,6 +78,8 @@ La Sección 3.1 mantiene los 66 Mbit/s y el Pearson de −0,74 porque citan lo p
 
 **¿Por qué intervalos tan amplios en clasificación?** Hay solo 11 casos sobre 50 Mbit/s. Por eso una diferencia se da por establecida solo si su intervalo excluye el cero.
 
-**¿Qué limita el trabajo?** Pocos casos positivos, sin réplicas, un modelo radial, una sola sala y receptores fijos.
+**¿Repetiste las mediciones?** Sí, en algunos puntos entre tres y cinco veces, porque cualquier movimiento del receptor alteraba el resultado. Se conservó la mejor prueba de cada punto, así que los valores representan la tasa alcanzable con el receptor quieto. Las pruebas descartadas no se guardaron, por eso no se puede medir la variabilidad de medición.
+
+**¿Qué limita el trabajo?** Pocos casos positivos, repeticiones no conservadas, un modelo radial, una sola sala, receptores fijos y un equipo que ya no funciona para repetir la campaña.
 
 **¿Qué falta?** Los mapas de cobertura, cerrar la verificación de capturas y el documento final.
