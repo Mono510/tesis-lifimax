@@ -19,9 +19,11 @@ El documento del avance es la memoria, en el template oficial. La versión integ
 
 | Criterio | Dónde está | Nivel que se sostiene | Por qué |
 |---|---|---|---|
-| Diseño | Capítulos 4 a 7 | Bueno | Completo y justificado. Lo novedoso es el techo efectivo y la penalización asimétrica |
-| Implementación y escenarios de prueba | Capítulos 5 a 7, Anexo B | Bueno a excelente | Cuatro particiones de generalización, validación anidada y código reproducible |
-| Avance según Gantt | Anexo C | Bueno a excelente | Técnica completa hasta la semana 14, con reporte en la semana 13 |
+| Diseño | Capítulos 4 a 6 | Bueno | Completo y justificado. Lo novedoso es el techo efectivo del enlace |
+| Implementación y escenarios de prueba | Capítulos 5 y 6, Anexo B | Bueno | Modelo validado en una altura que no vio, datos sintéticos con sesgo corregido y código reproducible. La validación con aprendizaje automático se presenta después |
+| Avance según Gantt | Anexo C | Bueno, con riesgo | El documento llega a la semana 10 en un reporte de la semana 13. Las semanas 11 a 14 figuran en curso |
+
+Los Capítulos 7 y 9 quedaron vacíos en el documento por decisión tuya, para mostrar menos en el avance. Su texto está en `overleaf-tesis/reserva/validacion.tex`.
 | Manejo del tema | Lo evalúa el profesor contigo | Depende de ti | Usa las preguntas de abajo |
 
 ## Cambios hechos a tu texto existente
