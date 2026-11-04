@@ -331,28 +331,31 @@ def importancia_repeticion(reales, sim_parcial, repeticion, configuraciones) -> 
     y = np.concatenate([reales.loc[reales["altura_cm"] == h, "subida_mbps"].values for h in bases])
     cierto = y >= REFERENCIA_SUBIDA
     filas = []
-    for configuracion in configuraciones:
-        columnas = CONFIGURACIONES[configuracion]
-        ajustados = {h: entrenar(MODELO_SELECCIONADO, columnas, b, pesos[h], SEMILLA + repeticion,
-                                 GRILLAS[MODELO_SELECCIONADO][1]) for h, b in bases.items()}
+    # El bosque va primero para que sus permutaciones no cambien al sumar los otros modelos.
+    for modelo in (MODELO_SELECCIONADO, *[m for m in MODELOS if m != MODELO_SELECCIONADO]):
+        hiper = GRILLAS[modelo][min(1, len(GRILLAS[modelo]) - 1)]
+        for configuracion in configuraciones:
+            columnas = CONFIGURACIONES[configuracion]
+            ajustados = {h: entrenar(modelo, columnas, b, pesos[h], SEMILLA + repeticion, hiper)
+                         for h, b in bases.items()}
 
-        def puntuar(cambiar=None) -> tuple:
-            p, s = [], []
-            for h, (regresor, clasificador) in ajustados.items():
-                te = reales[reales["altura_cm"] == h].copy()
-                if cambiar is not None:
-                    te[cambiar] = rng.permutation(te[cambiar].values)
-                pred, puntaje = predecir(regresor, clasificador, te, columnas)
-                p.append(pred)
-                s.append(puntaje)
-            return np.abs(y - np.concatenate(p)).mean(), auc_pr_rapido(cierto, np.concatenate(s))
+            def puntuar(cambiar=None) -> tuple:
+                p, s = [], []
+                for h, (regresor, clasificador) in ajustados.items():
+                    te = reales[reales["altura_cm"] == h].copy()
+                    if cambiar is not None:
+                        te[cambiar] = rng.permutation(te[cambiar].values)
+                    pred, puntaje = predecir(regresor, clasificador, te, columnas)
+                    p.append(pred)
+                    s.append(puntaje)
+                return np.abs(y - np.concatenate(p)).mean(), auc_pr_rapido(cierto, np.concatenate(s))
 
-        mae_base, auc_base = puntuar()
-        for columna in columnas:
-            valores = np.array([puntuar(columna) for _ in range(PERMUTACIONES)])
-            filas.append({"configuracion": configuracion, "variable": columna,
-                          "aumento_MAE": valores[:, 0].mean() - mae_base,
-                          "caida_AUC_PR": auc_base - valores[:, 1].mean()})
+            mae_base, auc_base = puntuar()
+            for columna in columnas:
+                valores = np.array([puntuar(columna) for _ in range(PERMUTACIONES)])
+                filas.append({"modelo": modelo, "configuracion": configuracion, "variable": columna,
+                              "aumento_MAE": valores[:, 0].mean() - mae_base,
+                              "caida_AUC_PR": auc_base - valores[:, 1].mean()})
     return filas
 
 
@@ -362,8 +365,22 @@ def importancia(reales: pd.DataFrame, repeticiones: int = REPETICIONES_IMPORTANC
                                                                  (SIN_COORDENADAS, REFERENCIA))
                                  for r in range(repeticiones))
     t = pd.DataFrame([f for parte in partes for f in parte])
-    return (t.groupby(["configuracion", "variable"], as_index=False).mean()
-            .sort_values(["configuracion", "aumento_MAE"], ascending=[True, False]))
+    return (t.groupby(["modelo", "configuracion", "variable"], as_index=False).mean()
+            .sort_values(["modelo", "configuracion", "aumento_MAE"], ascending=[True, True, False]))
+
+
+def confusion(reales: pd.DataFrame, t: pd.DataFrame) -> pd.DataFrame:
+    """Matriz de confusión respecto de la referencia en retención de altura, con el puntaje promedio."""
+    m = (t[(t["esquema"] == ALTURA) & (t["regimen"] == SINTETICOS)]
+         .groupby(["configuracion", "modelo", "registro"], as_index=False)["puntaje"].mean()
+         .merge(reales[["registro", "subida_mbps"]], on="registro"))
+    filas = []
+    for (configuracion, modelo), g in m.groupby(["configuracion", "modelo"]):
+        cierto, clase = g["subida_mbps"].values >= REFERENCIA_SUBIDA, g["puntaje"].values >= 0.5
+        filas.append({"configuracion": configuracion, "modelo": modelo, "VP": int((cierto & clase).sum()),
+                      "FN": int((cierto & ~clase).sum()), "FP": int((~cierto & clase).sum()),
+                      "VN": int((~cierto & ~clase).sum())})
+    return pd.DataFrame(filas)
 
 
 def costo(reales: pd.DataFrame) -> pd.DataFrame:
@@ -392,4 +409,5 @@ def comparar(reales: pd.DataFrame, repeticiones: int = REPETICIONES, esquemas=ES
     t, hiper = predicciones(reales, repeticiones, esquemas, configuraciones)
     return {"resumen": resumen(reales, t), **intervalos(reales, t), "desglose": desglose(reales, t),
             "hiperparametros": hiper, "costo": costo(reales),
-            "importancia": importancia(reales, repeticiones_importancia)}
+            "importancia": importancia(reales, repeticiones_importancia),
+            "confusion": confusion(reales, t), "predicciones": t}

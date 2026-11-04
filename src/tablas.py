@@ -3,9 +3,13 @@ import numpy as np
 import pandas as pd
 
 from .modelo_fisico import ALTURA_RETENIDA, ALTURAS, HILL, HILL_FICHA, POTENCIA
-from .modelos import (ALTURA, ANILLO, CONFIGURACIONES, ESQUEMAS, MEDICIONES, MODELO_SELECCIONADO, MODELOS,
-                      POSICION, REFERENCIA, SIN_COORDENADAS, SINTETICOS, UNIDAD)
+from .modelos import (ALTURA, ANILLO, BOSQUE, CONFIGURACIONES, ESQUEMAS, LINEA_BASE, MEDICIONES,
+                      MODELO_SELECCIONADO, MODELOS, PERCEPTRON, POSICION, REFERENCIA, SIN_COORDENADAS, SINTETICOS,
+                      UNIDAD)
 from .rutas import SMAX_FICHA, TABLAS
+
+ARCHIVO_APRENDIZAJE = {LINEA_BASE: "aprendizaje_linea_base", BOSQUE: "aprendizaje_bosque",
+                       PERCEPTRON: "aprendizaje_perceptron"}
 
 AVISO = "% Generado por src/tablas.py. No editar a mano."
 NOMBRE_ESQUEMA = {UNIDAD: "Unidad experimental", ALTURA: "Altura", POSICION: "Posición", ANILLO: "Anillo"}
@@ -259,8 +263,28 @@ def tabla_ponderacion(t: pd.DataFrame) -> str:
                    filas_diferencia(t, lambda r: r["configuracion"].capitalize()))
 
 
+def tabla_particiones_modelo(resumen: pd.DataFrame, modelo: str) -> str:
+    """Desempeño de un modelo en las cuatro particiones, entrenando con sintéticos ponderados."""
+    filas = []
+    for esquema in ESQUEMAS:
+        for configuracion in (SIN_COORDENADAS, REFERENCIA):
+            s = elegir(resumen, esquema=esquema, regimen=SINTETICOS, configuracion=configuracion, modelo=modelo)
+            filas.append([NOMBRE_ESQUEMA[esquema], configuracion.capitalize(), num(s["MAE"], 1), num(s["R2"]),
+                          num(s["AUC_PR"]), num(s["exactitud_balanceada"]), num(s["MCC"])])
+    return tabular("llccccc", ["Partición", "Configuración", "MAE", "R²", "AUC-PR", "Exact. bal.", "MCC"], filas)
+
+
+def tabla_confusion_modelo(c: pd.DataFrame, modelo: str) -> str:
+    """Aciertos y errores respecto de los 50 Mbit/s en retención de altura."""
+    nombres = {"VP": "Supera y se predice que supera", "FN": "Supera y se predice que no",
+               "FP": "No supera y se predice que supera", "VN": "No supera y se predice que no"}
+    filas = [[nombre, *[str(int(elegir(c, configuracion=cf, modelo=modelo)[clave]))
+                        for cf in (SIN_COORDENADAS, REFERENCIA)]] for clave, nombre in nombres.items()]
+    return tabular("lcc", ["Registro medido y predicción", "Sin coordenadas", "Referencia"], filas)
+
+
 def tabla_importancia(t: pd.DataFrame) -> str:
-    orden = t.sort_values(["configuracion", "aumento_MAE"], ascending=[False, False])
+    orden = t[t["modelo"] == MODELO_SELECCIONADO].sort_values(["configuracion", "aumento_MAE"], ascending=[False, False])
     filas = [[r.configuracion.capitalize(), NOMBRE_VARIABLE[r.variable], num(r.aumento_MAE),
               num(r.caida_AUC_PR)] for r in orden.itertuples()]
     return tabular("llcc", ["Configuración", "Variable", "Aumento de MAE", "Caída de AUC-PR"], filas)
@@ -315,6 +339,9 @@ def generar_tablas(carac: dict, retencion, incerteza: dict, distribuciones, comp
     escribir("aporte", tabla_aporte(comparacion["aporte_sinteticos"]))
     escribir("ponderacion", tabla_ponderacion(comparacion["ponderacion"]))
     escribir("importancia", tabla_importancia(comparacion["importancia"]))
+    for modelo, archivo in ARCHIVO_APRENDIZAJE.items():
+        escribir(f"{archivo}_particiones", tabla_particiones_modelo(comparacion["resumen"], modelo))
+        escribir(f"{archivo}_clasificacion", tabla_confusion_modelo(comparacion["confusion"], modelo))
     escribir("desglose", tabla_desglose(comparacion["desglose"]))
     escribir("costo", tabla_costo(comparacion["costo"]))
     escribir("contraste", tabla_contraste(contraste))

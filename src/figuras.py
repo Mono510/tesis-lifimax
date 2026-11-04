@@ -6,11 +6,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.ticker import FuncFormatter
+from sklearn.metrics import precision_recall_curve
 
 from .modelo_fisico import ALTURAS, HILL, HILL_FICHA, POTENCIA, ajustar_medias, formas, medias, metricas
-from .modelos import ALTURA, LINEA_BASE, MODELOS, BOSQUE, PERCEPTRON, REFERENCIA, SIN_COORDENADAS, SINTETICOS
+from .modelos import (ALTURA, CONFIGURACIONES, LINEA_BASE, MODELOS, BOSQUE, PERCEPTRON, REFERENCIA,
+                      SIN_COORDENADAS, SINTETICOS)
 from .rutas import FIGURES, REFERENCIA_SUBIDA, SEMILLA
 from .sintetico import pesos_importancia, posiciones_malla, simular
+from .tablas import ARCHIVO_APRENDIZAJE, NOMBRE_VARIABLE
 
 SERIES = {0: "#2a78d6", 72: "#eb6834", 145: "#1baf7a"}
 COLOR_MODELO = {LINEA_BASE: "#eb6834", BOSQUE: "#2a78d6", PERCEPTRON: "#1baf7a"}
@@ -22,6 +25,8 @@ ARCHIVO_MODELO = {POTENCIA: "modelo_potencia", HILL_FICHA: "modelo_hill_ficha", 
 DESPLAZAMIENTO = {0: -4, 72: 0, 145: 4}
 TASAS = (("subida_mbps", "Subida"), ("bajada_mbps", "Bajada"))
 EMPIRICOS = (("lux", "Iluminancia", "lx", "modelo_iluminancia"), ("latencia_ms", "Latencia", "ms", "modelo_latencia"))
+# Las configuraciones van en tinta, para no confundirse con los colores de altura.
+ESTILO_CONFIG = {SIN_COORDENADAS: (TINTA, "-"), REFERENCIA: ("#9a9993", "--")}
 
 
 def estilo():
@@ -85,7 +90,7 @@ def dispersion(eje, t: pd.DataFrame, columna: str, limite: float, nombre: str, u
     """Predicho frente a medido, coloreado por la altura retenida."""
     eje.plot([0, limite], [0, limite], color=TINTA_SUAVE, lw=1, ls="--", label="Predicción perfecta")
     for altura, g in t.groupby("altura"):
-        eje.scatter(g["medido"], g[columna].clip(upper=limite), s=18, color=SERIES[altura],
+        eje.scatter(g["medido"], g[columna].clip(0, limite), s=18, color=SERIES[altura],
                     edgecolor="white", linewidth=0.5, label=f"Retenida: {altura} cm")
     r2 = metricas(t["medido"], t[columna])["R2"]
     eje.set_title(f"{nombre}\nR² = {r2:.2f}".replace(".", ","), fontsize=8.5, color=TINTA, loc="left")
@@ -208,6 +213,64 @@ def comparacion_modelos(intervalos: pd.DataFrame):
     guardar(figura, "comparacion_modelos")
 
 
+def aprendizaje_por_modelo(base: pd.DataFrame, comparacion: dict):
+    """Una figura por modelo de aprendizaje, en retención de altura y con sintéticos ponderados."""
+    t = comparacion["predicciones"]
+    configuraciones = (SIN_COORDENADAS, REFERENCIA)
+    m = (t[(t["esquema"] == ALTURA) & (t["regimen"] == SINTETICOS) & t["configuracion"].isin(configuraciones)]
+         .groupby(["configuracion", "modelo", "registro"], as_index=False)[["pred", "puntaje"]].mean()
+         .merge(base[["registro", "subida_mbps", "altura_cm"]], on="registro")
+         .rename(columns={"subida_mbps": "medido", "altura_cm": "altura"}))
+    importancia = comparacion["importancia"]
+    variables = CONFIGURACIONES[REFERENCIA]
+    for modelo, archivo in ARCHIVO_APRENDIZAJE.items():
+        figura, ejes = plt.subplots(2, 2, figsize=(7.2, 6.2))
+        for eje, configuracion in zip(ejes[0], configuraciones):
+            g = m[(m["modelo"] == modelo) & (m["configuracion"] == configuracion)]
+            dispersion(eje, g, "pred", 100, "Subida", "Mbit/s")
+            r2 = metricas(g["medido"], g["pred"])["R2"]
+            eje.set_title(f"{configuracion.capitalize()}\nR² = {r2:.2f}".replace(".", ","), fontsize=8.5,
+                          color=TINTA, loc="left")
+        ejes[0, 0].legend(loc="upper left", fontsize=6.5)
+
+        eje = ejes[1, 0]
+        for configuracion in configuraciones:
+            g = m[(m["modelo"] == modelo) & (m["configuracion"] == configuracion)]
+            precision, exhaustividad, _ = precision_recall_curve(g["medido"] >= REFERENCIA_SUBIDA, g["puntaje"])
+            color, linea = ESTILO_CONFIG[configuracion]
+            eje.step(exhaustividad, precision, where="post", color=color, ls=linea, lw=1.6,
+                     label=configuracion.capitalize())
+        prevalencia = (base["subida_mbps"] >= REFERENCIA_SUBIDA).mean()
+        eje.axhline(prevalencia, color=TINTA_SUAVE, lw=0.8, ls=":", label="Sin información")
+        eje.set_xlim(0, 1.02)
+        eje.set_ylim(0, 1.05)
+        eje.set_title("Clasificación respecto de 50 Mbit/s", fontsize=8.5, color=TINTA, loc="left")
+        eje.set_xlabel("Exhaustividad")
+        eje.set_ylabel("Precisión")
+        decimal_con_coma(eje.xaxis)
+        decimal_con_coma(eje.yaxis)
+        eje.legend(loc="lower left", fontsize=6.5)
+
+        eje = ejes[1, 1]
+        y = np.arange(len(variables))
+        for k, configuracion in enumerate(configuraciones):
+            i = importancia[(importancia["modelo"] == modelo) & (importancia["configuracion"] == configuracion)]
+            valores = i.set_index("variable")["aumento_MAE"].reindex(variables).values
+            eje.barh(y + (k - 0.5) * 0.38, valores, height=0.36, color=ESTILO_CONFIG[configuracion][0],
+                     label=configuracion.capitalize())
+        eje.axvline(0, color=TINTA_SUAVE, lw=0.8)
+        eje.set_yticks(y)
+        eje.set_yticklabels([NOMBRE_VARIABLE[v] for v in variables], fontsize=7.5)
+        eje.invert_yaxis()
+        eje.grid(axis="y", visible=False)
+        eje.set_title("Importancia por permutación", fontsize=8.5, color=TINTA, loc="left")
+        eje.set_xlabel("Aumento del MAE (Mbit/s)")
+        decimal_con_coma(eje.xaxis)
+        eje.legend(loc="lower right", fontsize=6.5)
+        figura.tight_layout()
+        guardar(figura, archivo)
+
+
 def generar_figuras(base, sinteticos, sim, comparacion: dict):
     estilo()
     p = predicciones_retenidas(base)
@@ -216,3 +279,4 @@ def generar_figuras(base, sinteticos, sim, comparacion: dict):
     distribuciones(base, sinteticos, sim)
     distribuciones_variables(base, sinteticos)
     comparacion_modelos(comparacion["intervalos"])
+    aprendizaje_por_modelo(base, comparacion)
