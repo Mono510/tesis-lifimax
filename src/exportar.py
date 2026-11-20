@@ -281,7 +281,7 @@ def contraste(reales, carac, distribuciones, resumen) -> pd.DataFrame:
 
 
 def exportar(reales, sinteticos, sim, carac, retencion, incerteza, distribuciones, comparacion: dict,
-             destino=EXCEL_SINTETICO) -> pd.DataFrame:
+             destino=EXCEL_SINTETICO, mapas: dict = None) -> pd.DataFrame:
     medidos = reales.rename(columns={"registro": "id"}).assign(origen="medido")
     for columna in ("radial_cm", "d_cm", "phi_grados", "psi_grados"):
         medidos[columna] = medidos[columna].round(2)
@@ -297,7 +297,8 @@ def exportar(reales, sinteticos, sim, carac, retencion, incerteza, distribucione
         ("Subida dentro y fuera del cono de cobertura declarado", carac["cobertura"]),
         ("Equidad de Jain", carac["equidad"]),
         ("Promedios por zona", carac["por_zona"]),
-        ("ANOVA", carac["anova"]),
+        ("ANOVA de un factor sobre las 81 filas", carac["anova"]),
+        ("ANOVA factorial de tipo II sobre las 54 unidades", carac["anova_factorial"]["tabla"]),
         ("Correlaciones de Pearson", carac["correlaciones"]),
     ])
     hoja_tablas(libro, "Parametros", [
@@ -305,7 +306,14 @@ def exportar(reales, sinteticos, sim, carac, retencion, incerteza, distribucione
          incerteza["parametros"]),
         ("Modelo usado para generar los datos sintéticos", tabla_parametros(sim, calibracion)),
     ])
-    hoja_tablas(libro, "Validacion_modelo", [("Retención de altura, en las unidades de cada variable", retencion)])
+    validacion = [("Retención de altura, en las unidades de cada variable", retencion)]
+    if "techo" in incerteza:
+        validacion.append(("Sensibilidad del techo de Hill por altura retenida", incerteza["techo"]))
+    if "formas_pareadas" in incerteza:
+        validacion.append(("MAE de Hill con techo libre menos ley de potencia, con IC por punto y altura",
+                           incerteza["formas_pareadas"]))
+    validacion.append(("Correlación de los parámetros de Hill entre remuestreos", incerteza["correlacion"].reset_index()))
+    hoja_tablas(libro, "Validacion_modelo", validacion)
     hoja_tablas(libro, "Real_vs_sintetico", [
         ("Distribuciones", distribuciones),
         ("Sintéticos ponderados menos sin ponderar", comparacion["ponderacion"]),
@@ -326,6 +334,11 @@ def exportar(reales, sinteticos, sim, carac, retencion, incerteza, distribucione
         ("Desempeño por carga y altura", comparacion["desglose"]),
     ])
     hoja_tablas(libro, "Anteproyecto_vs_recalculo", [("Cifras preliminares", tabla_contraste)])
+    if mapas is not None:
+        hoja_tablas(libro, "Mapas", [
+            ("Fracción del cuadrado medido sobre cada umbral, por altura y carga", mapas["area"]),
+            ("Fracción según la altura, cada 5 cm", mapas["area_continua"]),
+        ])
     hoja_texto(libro, "Modelos",
                ["modelo", "tipo", "para_que", "por_que_se_usa", "limitacion", "estado"],
                MODELOS, [30, 22, 40, 60, 45, 24])

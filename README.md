@@ -36,14 +36,15 @@ python -m pytest
 | 3 | `modelo_fisico.py` | O3 y O4, modelo físico-empírico y validación | Hecho |
 | 4 | `sintetico.py`, `exportar.py` | O5, datos sintéticos y transferencia | Hecho |
 | 5 | `modelos.py` | O6 y O7, aprendizaje automático y penalización sin coordenadas | Hecho |
-| 6 | `mapas.py` | O8, mapas frente a IMT-2020 | Pendiente |
+| 6 | `mapas.py` | O8, mapas frente a IMT-2020 | Hecho |
 
 ## Datos
 
 81 mediciones del sistema LiFiMAX (Oledcomm) en una malla de 3x3 puntos
 separados 75 cm, bajo un emisor a 230 cm del piso, con receptor a 0, 72 y
 145 cm y con uno o dos usuarios. La unidad experimental es la combinación de
-punto, altura y carga.
+punto, altura y carga, y las particiones agrupan por punto y altura,
+porque la iluminancia se midió una vez por punto y altura.
 
 `lifimax_v2.csv` agrega descriptores geométricos a `lifimax_v1.csv` y conserva
 los valores de la planilla.

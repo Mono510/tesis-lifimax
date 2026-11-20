@@ -213,3 +213,31 @@ def test_excel(base, sim, sinteticos, comparacion, retencion, tmp_path):
     assert len(sint) == 4000 and set(sint["origen"]) == {"sintetico"}
     assert len(reales) == 81 and set(reales["origen"]) == {"medido"}
     assert not {"cumple_50mbps", "cumple_4ms"} & set(sint.columns)
+
+
+def test_anova_factorial(base):
+    from src.caracterizacion import anova_factorial
+    a = anova_factorial(base)
+    t = a["tabla"]
+    assert a["supuestos"]["unidades"] == 54
+    assert (t["gl_residual"] == 44).all()
+    assert t["eta2_parcial"].between(0, 1).all()
+
+
+def test_techo_acotado_y_formas_pareadas(base):
+    from src.modelo_fisico import diferencia_formas, sensibilidad_techo
+    t = sensibilidad_techo(base)
+    assert (t.loc[t["variante"] == "tope de 100", "techo_mbps"] <= 100 + 1e-9).all()
+    d = diferencia_formas(base, n=50).set_index("altura_retenida")
+    assert d.loc["todas", "ic_bajo"] <= d.loc["todas", "ic_alto"]
+
+
+def test_mapas(base):
+    from src.mapas import mapas
+    m = mapas(base, n=5)
+    a = m["area"]
+    assert a["fraccion"].between(0, 1).all()
+    for _, g in a.groupby(["altura_cm", "usuarios"]):
+        f = g.set_index("umbral")["fraccion"]
+        assert f.loc[40.0] >= f.loc[50.0] >= f.loc[60.0]
+    assert len(m["campos"]) == 6 * 60 * 60

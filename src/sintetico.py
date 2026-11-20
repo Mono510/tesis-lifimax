@@ -110,10 +110,18 @@ def generar(sim: dict, n: int = N_FILAS, semilla: int = SEMILLA) -> pd.DataFrame
     return t
 
 
+def percentil_ponderado(x, pesos, q: float) -> float:
+    orden = np.argsort(x)
+    acumulado = np.cumsum(pesos[orden]) / pesos.sum()
+    return float(np.asarray(x)[orden][np.searchsorted(acumulado, q / 100)])
+
+
 def fila_distribucion(nombre: str, t: pd.DataFrame, pesos=None) -> dict:
     pesos = np.ones(len(t)) if pesos is None else pesos
     sobre = (t["subida_mbps"] >= REFERENCIA_SUBIDA).values
-    return {"conjunto": nombre, "filas": len(t),
+    return {"conjunto": nombre, "filas": len(t), "filas_efectivas": pesos.sum() ** 2 / (pesos ** 2).sum(),
+            "subida_p95": percentil_ponderado(t["subida_mbps"].values, pesos, 95),
+            "latencia_p95": percentil_ponderado(t["latencia_ms"].values, pesos, 95),
             "subida_media": np.average(t["subida_mbps"], weights=pesos),
             "subida_mediana": t["subida_mbps"].median() if len(set(pesos)) == 1 else np.nan,
             "subida_max": t["subida_mbps"].max(),

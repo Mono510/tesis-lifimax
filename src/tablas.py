@@ -73,6 +73,17 @@ def tabla_zonas(z: pd.DataFrame) -> str:
                                "72 cm", "145 cm"], filas)
 
 
+NOMBRE_EFECTO = {"zona": "Zona", "altura": "Altura", "carga": "Carga", "zona:altura": "Zona por altura"}
+
+
+def tabla_anova(a: dict) -> str:
+    """ANOVA factorial sobre las 54 unidades experimentales."""
+    filas = [[NOMBRE_EFECTO[r.efecto], f"{r.gl} y {r.gl_residual}", num(r.F, 1),
+              "$<0{,}001$" if r.valor_p < 0.001 else num(r.valor_p, 3), num(r.eta2_parcial)]
+             for r in a["tabla"].itertuples()]
+    return tabular("lcccc", ["Efecto", "Grados de libertad", "F", "Valor p", r"$\eta^2$ parcial"], filas)
+
+
 def tabla_equidad(e: pd.DataFrame) -> str:
     filas = []
     dos = e[e["usuarios"] == 2]
@@ -118,6 +129,13 @@ NOMBRES_LATENCIA = ["Constante, en log ms", "Coeficiente del log de la subida", 
 PRUEBAS = [("$R^2$ con 0 cm retenida", 0, "R2"), ("$R^2$ con 72 cm retenida", 72, "R2"),
            ("$R^2$ con 145 cm retenida", 145, "R2"), ("$R^2$ de las tres alturas", "todas", "R2"),
            ("MAE con 145 cm retenida", 145, "MAE"), ("RMSE con 145 cm retenida", 145, "RMSE")]
+
+
+def tabla_techo(t: pd.DataFrame) -> str:
+    """Hill con techo libre, acotado por el plan y fijo en la ficha, en cada altura retenida."""
+    filas = [[r.variante.capitalize(), f"{r.altura_retenida} cm", num(r.techo_mbps, 1), num(r.m, 1),
+              num(r.R2), num(r.MAE, 1)] for r in t.itertuples()]
+    return tabular("llcccc", ["Techo", "Altura retenida", "Techo estimado", "$m$ efectivo", "R²", "MAE"], filas)
 
 
 def tabla_parametros_hill(p: pd.DataFrame) -> str:
@@ -170,11 +188,13 @@ def tabla_variables(v: pd.DataFrame) -> str:
 
 def tabla_distribuciones(d: pd.DataFrame) -> str:
     nombres = ["Medido", "Sintético, volumen continuo", "Sintético, ponderado", "Sintético, malla"]
-    filas = [[n, num(r.subida_media, 1), num(r.pct_sobre_50, 1), num(r.pct_sobre_50_1u, 1),
-              num(r.pct_sobre_50_2u, 1), num(r.bajada_media, 1), num(r.latencia_media, 1)]
+    filas = [[n, f"{round(r.filas_efectivas):,}".replace(",", "."), num(r.subida_media, 1), num(r.subida_p95, 1), num(r.pct_sobre_50, 1),
+              num(r.pct_sobre_50_1u, 1), num(r.pct_sobre_50_2u, 1), num(r.bajada_media, 1),
+              num(r.latencia_media, 1), num(r.latencia_p95, 1)]
              for n, r in zip(nombres, d.itertuples())]
-    return tabular("lcccccc", ["Conjunto", "Subida media", "\\% $\\geq$ 50", "1 usuario", "2 usuarios",
-                               "Bajada media", "Latencia media"], filas)
+    return tabular("lccccccccc", ["Conjunto", "Filas efectivas", "Subida media", "Subida p95",
+                                  "\\% $\\geq$ 50", "\\% $\\geq$ 50, 1 usuario", "\\% $\\geq$ 50, 2 usuarios",
+                                  "Bajada media", "Latencia media", "Latencia p95"], filas)
 
 
 def elegir(t: pd.DataFrame, **filtros) -> pd.Series:
@@ -340,11 +360,26 @@ def tabla_contraste(c: pd.DataFrame) -> str:
     return tabular("lccl", ["Cifra", "Anteproyecto", "Recalculado", "Estado"], filas)
 
 
+def tabla_area(a: pd.DataFrame) -> str:
+    """Porcentaje del cuadrado medido sobre cada umbral, por altura y carga."""
+    filas = []
+    for (altura, usuarios), g in a.groupby(["altura_cm", "usuarios"]):
+        f = g.set_index("umbral")
+        r = f.loc[50.0]
+        filas.append([f"{altura} cm", "1 usuario" if usuarios == 1 else "2 usuarios",
+                      num(100 * f.loc[40.0, "fraccion"], 0), num(100 * r["fraccion"], 0),
+                      intervalo(100 * r["ic_bajo"], 100 * r["ic_alto"], 0), num(100 * f.loc[60.0, "fraccion"], 0),
+                      num(100 * r["fraccion_ficha"], 0)])
+    return tabular("llccccc", ["Altura", "Carga", "$\\geq$ 40", "$\\geq$ 50", "IC 95 \\%", "$\\geq$ 60",
+                               "$\\geq$ 50, techo de ficha"], filas)
+
+
 def generar_tablas(carac: dict, retencion, incerteza: dict, distribuciones, comparacion: dict, contraste,
-                   parametros: dict, sim: dict, variables):
+                   parametros: dict, sim: dict, variables, mapas: dict = None):
     escribir("referencia", tabla_referencia(carac["referencia"]))
     escribir("zonas", tabla_zonas(carac["por_zona"]))
     escribir("equidad", tabla_equidad(carac["equidad"]))
+    escribir("anova", tabla_anova(carac["anova_factorial"]))
     escribir("cobertura", tabla_cobertura(carac["cobertura"]))
     escribir("formas", tabla_formas(retencion))
     for forma, archivo in ((POTENCIA, "modelo_potencia"), (HILL_FICHA, "modelo_hill_ficha"), (HILL, "modelo_hill_libre")):
@@ -352,6 +387,7 @@ def generar_tablas(carac: dict, retencion, incerteza: dict, distribuciones, comp
     escribir("modelo_iluminancia", tabla_empirico(retencion, sim, "lux"))
     escribir("modelo_latencia", tabla_empirico(retencion, sim, "latencia_ms"))
     escribir("parametros", tabla_parametros_hill(incerteza["parametros"]))
+    escribir("techo", tabla_techo(incerteza["techo"]))
     escribir("distribuciones", tabla_distribuciones(distribuciones))
     escribir("variables", tabla_variables(variables))
     escribir("modelos", tabla_modelos(comparacion["resumen"], comparacion["intervalos"]))
@@ -370,3 +406,5 @@ def generar_tablas(carac: dict, retencion, incerteza: dict, distribuciones, comp
     escribir("desglose", tabla_desglose(comparacion["desglose"]))
     escribir("costo", tabla_costo(comparacion["costo"]))
     escribir("contraste", tabla_contraste(contraste))
+    if mapas is not None:
+        escribir("area", tabla_area(mapas["area"]))

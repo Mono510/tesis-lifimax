@@ -74,6 +74,18 @@ def ajustar_hill_ficha(df: pd.DataFrame, variable: str) -> np.ndarray:
     return np.insert(ajustar(forma, inicios, limites, df, variable), 3, SMAX_FICHA)
 
 
+TOPE_PLAN = 100.0  # Mbit/s, plan de internet de la vivienda
+
+
+def ajustar_hill_tope(df: pd.DataFrame, variable: str, tope: float = TOPE_PLAN) -> np.ndarray:
+    """Techo libre pero acotado por el plan de internet, para la sensibilidad del techo."""
+    bajo, alto = LIMITES_HILL
+    alto = list(alto)
+    alto[3] = tope
+    inicios = [list(x[:3]) + [min(x[3], tope - 1)] + list(x[4:]) for x in INICIOS_HILL]
+    return ajustar(hill, inicios, (bajo, alto), df, variable)
+
+
 def ajustar_potencia(df: pd.DataFrame, variable: str = "subida_mbps") -> np.ndarray:
     return ajustar(potencia, INICIOS_POTENCIA, LIMITES_POTENCIA, df, variable)
 
@@ -230,6 +242,32 @@ def retencion_altura(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(filas)
 
 
+def diferencia_formas(df: pd.DataFrame, variable: str = "subida_mbps", n: int = 2000) -> pd.DataFrame:
+    """MAE de Hill con techo libre menos MAE de la ley de potencia, en las alturas retenidas.
+
+    Cada medición se predice con el ajuste que no vio su altura, y el intervalo remuestrea
+    grupos de punto y altura. Un valor negativo favorece a Hill.
+    """
+    error = {HILL: np.zeros(len(df)), POTENCIA: np.zeros(len(df))}
+    for altura in ALTURAS:
+        fuera = (df["altura_cm"] == altura).values
+        predicciones = formas(df[~fuera], df[fuera], variable)
+        for forma in error:
+            error[forma][fuera] = np.abs(df.loc[fuera, variable].values - predicciones[forma])
+    d = error[HILL] - error[POTENCIA]
+    grupos = (df["punto"].astype(str) + "-" + df["altura_cm"].astype(str)).values
+    indices = [np.flatnonzero(grupos == g) for g in pd.unique(grupos)]
+    rng = np.random.default_rng(SEMILLA)
+    remuestras = [np.concatenate([indices[i] for i in rng.integers(0, len(indices), len(indices))]) for _ in range(n)]
+    filas = []
+    for nombre, mascara in (("todas", np.ones(len(df), bool)),
+                            *[(f"{h} cm", (df["altura_cm"] == h).values) for h in ALTURAS]):
+        medias = [d[i][mascara[i]].mean() for i in remuestras if mascara[i].any()]
+        filas.append({"altura_retenida": nombre, "dif_MAE": float(d[mascara].mean()),
+                      "ic_bajo": float(np.percentile(medias, 2.5)), "ic_alto": float(np.percentile(medias, 97.5))})
+    return pd.DataFrame(filas)
+
+
 def remuestrear_unidades(df: pd.DataFrame, rng) -> pd.DataFrame:
     unidades = df["unidad"].unique()
     grupos = dict(tuple(df.groupby("unidad")))
@@ -253,8 +291,30 @@ def incertidumbre(df: pd.DataFrame, n: int = REMUESTREOS_PARAMETROS) -> dict:
     tabla = pd.DataFrame({"parametro": PARAMETROS_HILL, "valor": ajustar_hill(tr, "subida_mbps"),
                           "ic_bajo": np.percentile(parametros, 2.5, axis=0),
                           "ic_alto": np.percentile(parametros, 97.5, axis=0)})
+    correlacion = pd.DataFrame(np.corrcoef(parametros.T), index=PARAMETROS_HILL, columns=PARAMETROS_HILL)
     return {"parametros": tabla, "ancho_banda_mbps": float((alto - bajo).mean()),
-            "cobertura_banda": float(((y >= bajo) & (y <= alto)).mean())}
+            "cobertura_banda": float(((y >= bajo) & (y <= alto)).mean()), "correlacion": correlacion,
+            "en_limite_techo": float((parametros[:, 3] >= LIMITES_HILL[1][3] - 1e-6).mean())}
+
+
+VARIANTES_TECHO = {"libre": ajustar_hill, f"tope de {TOPE_PLAN:.0f}": ajustar_hill_tope,
+                   "ficha": ajustar_hill_ficha}
+
+
+def sensibilidad_techo(df: pd.DataFrame, variable: str = "subida_mbps") -> pd.DataFrame:
+    """Hill con techo libre, acotado por el plan y fijo en la ficha, en cada altura retenida.
+
+    Informa también los parámetros que estima cada pliegue, para ver su estabilidad.
+    """
+    filas = []
+    for altura in ALTURAS:
+        fuera = df["altura_cm"] == altura
+        tr, te = df[~fuera], df[fuera]
+        for variante, ajuste in VARIANTES_TECHO.items():
+            p = ajuste(tr, variable)
+            filas.append({"variante": variante, "altura_retenida": altura,
+                          **dict(zip(PARAMETROS_HILL, p)), **metricas(te[variable].values, predecir(hill, p, te))})
+    return pd.DataFrame(filas)
 
 
 def tabla_parametros(sim: dict, df: pd.DataFrame) -> pd.DataFrame:

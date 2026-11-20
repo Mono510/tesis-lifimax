@@ -9,7 +9,9 @@ from src.consolidar import consolidar
 from src.exportar import exportar
 from src.figuras import generar_figuras
 from src.geometria import construir_base
-from src.modelo_fisico import ALTURA_RETENIDA, calibrar, incertidumbre, parametros_formas, retencion_altura
+from src.mapas import mapas as calcular_mapas
+from src.modelo_fisico import (ALTURA_RETENIDA, calibrar, diferencia_formas, incertidumbre, parametros_formas,
+                               retencion_altura, sensibilidad_techo)
 from src.modelos import comparar
 from src.rutas import EXCEL_SINTETICO
 from src.sintetico import comparar_distribuciones, comparar_variables, generar
@@ -36,6 +38,10 @@ def main() -> None:
     incerteza = incertidumbre(base)
     print(incerteza["parametros"].round(3).to_string(index=False), "\n")
     parametros = parametros_formas(base)
+    incerteza["techo"] = sensibilidad_techo(base)
+    print(incerteza["techo"].round(3).to_string(index=False), "\n")
+    incerteza["formas_pareadas"] = diferencia_formas(base)
+    print(incerteza["formas_pareadas"].round(2).to_string(index=False), "\n")
 
     print("== Fase 4. Datos sintéticos (objetivo 5) ==")
     # La partición de referencia de la memoria calibra solo con 0 y 72 cm.
@@ -51,10 +57,17 @@ def main() -> None:
     print(comparacion["resumen"].round(3).to_string(index=False), "\n")
     print(comparacion["penalizacion"].round(3).to_string(index=False), "\n")
 
-    contraste = exportar(base, sinteticos, sim, carac, retencion, incerteza, distribuciones, comparacion)
+    print("== Fase 6. Mapas frente a la referencia (objetivo 8) ==")
+    mapas = calcular_mapas(base)
+    area = mapas["area"]
+    print(area[area["umbral"] == 50].round(3).to_string(index=False), "\n")
+
+    contraste = exportar(base, sinteticos, sim, carac, retencion, incerteza, distribuciones, comparacion,
+                         mapas=mapas)
     print(contraste.drop(columns="lectura").round(3).to_string(index=False), "\n")
-    generar_tablas(carac, retencion, incerteza, distribuciones, comparacion, contraste, parametros, sim, variables)
-    generar_figuras(base, sinteticos, sim, comparacion)
+    generar_tablas(carac, retencion, incerteza, distribuciones, comparacion, contraste, parametros, sim, variables,
+                   mapas=mapas)
+    generar_figuras(base, sinteticos, sim, comparacion, mapas=mapas)
     print(f"Excel: {EXCEL_SINTETICO}")
 
 

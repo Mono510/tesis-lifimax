@@ -41,6 +41,59 @@ def anova(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(filas)
 
 
+def diseno(t: pd.DataFrame, efectos: tuple) -> np.ndarray:
+    """Matriz con intercepto y variables indicadoras; la referencia es el centro, 0 cm y un usuario."""
+    zona = {z: (t["zona"] == z).values.astype(float) for z in ("borde", "esquina")}
+    altura = {h: (t["altura_cm"] == h).values.astype(float) for h in (72, 145)}
+    columnas = [np.ones(len(t))]
+    if "zona" in efectos:
+        columnas += list(zona.values())
+    if "altura" in efectos:
+        columnas += list(altura.values())
+    if "carga" in efectos:
+        columnas.append((t["usuarios"] == 2).values.astype(float))
+    if "zona:altura" in efectos:
+        columnas += [z * h for z in zona.values() for h in altura.values()]
+    return np.column_stack(columnas)
+
+
+def suma_residual(t: pd.DataFrame, y: np.ndarray, efectos: tuple) -> tuple:
+    X = diseno(t, efectos)
+    beta = np.linalg.lstsq(X, y, rcond=None)[0]
+    residuo = y - X @ beta
+    return float(residuo @ residuo), X.shape[1], residuo
+
+
+def anova_factorial(df: pd.DataFrame, variable: str = "subida_mbps") -> dict:
+    """ANOVA de zona, altura, carga e interacción zona-altura, con suma de cuadrados de tipo II.
+
+    Se ajusta sobre las 54 unidades experimentales: las dos filas de una medición con dos
+    usuarios se promedian, porque no son observaciones independientes. El diseño no es
+    balanceado (un centro, cuatro bordes y cuatro esquinas), de ahí el tipo II.
+    """
+    t = df.groupby(["punto", "altura_cm", "usuarios", "zona"], as_index=False)[variable].mean()
+    y = t[variable].values
+    completo = ("zona", "altura", "carga", "zona:altura")
+    rss, p, residuo = suma_residual(t, y, completo)
+    gl_residual = len(t) - p
+    comparaciones = {
+        "zona": (("altura", "carga"), ("zona", "altura", "carga"), 2),
+        "altura": (("zona", "carga"), ("zona", "altura", "carga"), 2),
+        "carga": (("zona", "altura", "zona:altura"), completo, 1),
+        "zona:altura": (("zona", "altura", "carga"), completo, 4),
+    }
+    filas = []
+    for efecto, (sin, con, gl) in comparaciones.items():
+        ss = suma_residual(t, y, sin)[0] - suma_residual(t, y, con)[0]
+        f = (ss / gl) / (rss / gl_residual)
+        filas.append({"efecto": efecto, "gl": gl, "gl_residual": gl_residual, "suma_cuadrados": ss, "F": f,
+                      "valor_p": float(stats.f.sf(f, gl, gl_residual)), "eta2_parcial": ss / (ss + rss)})
+    celdas = [g[variable].values for _, g in t.groupby(["zona", "altura_cm"])]
+    supuestos = {"shapiro_p": float(stats.shapiro(residuo).pvalue),
+                 "levene_p": float(stats.levene(*celdas).pvalue), "unidades": len(t)}
+    return {"tabla": pd.DataFrame(filas), "supuestos": supuestos}
+
+
 def equidad(df: pd.DataFrame) -> pd.DataFrame:
     """Jain sobre la malla por altura, y Jain punto a punto entre los dos PC."""
     filas = []
@@ -85,5 +138,6 @@ def por_zona(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def caracterizar(df: pd.DataFrame) -> dict:
-    return {"correlaciones": correlaciones(df), "anova": anova(df), "equidad": equidad(df),
+    return {"correlaciones": correlaciones(df), "anova": anova(df), "anova_factorial": anova_factorial(df),
+            "equidad": equidad(df),
             "referencia": referencia(df), "cobertura": cobertura(df), "por_zona": por_zona(df)}
