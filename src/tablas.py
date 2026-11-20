@@ -3,16 +3,16 @@ import numpy as np
 import pandas as pd
 
 from .modelo_fisico import ALTURA_RETENIDA, ALTURAS, HILL, HILL_FICHA, POTENCIA
-from .modelos import (ALTURA, ANILLO, BOSQUE, CONFIGURACIONES, ESQUEMAS, LINEA_BASE, MEDICIONES,
-                      MODELO_SELECCIONADO, MODELOS, PERCEPTRON, POSICION, REFERENCIA, SIN_COORDENADAS, SINTETICOS,
-                      UNIDAD)
+from .modelos import (ALTURA, ANILLO, BOSQUE, CONFIGURACIONES, ESQUEMAS, HILL_DIRECTO, LINEA_BASE, MEDIANA,
+                      MEDICIONES, MODELO_SELECCIONADO, MODELOS, PERCEPTRON, POSICION, PUNTO_ALTURA, REFERENCIA,
+                      SIN_COORDENADAS, SIN_ENTRADAS, SINTETICOS)
 from .rutas import SMAX_FICHA, TABLAS
 
 ARCHIVO_APRENDIZAJE = {LINEA_BASE: "aprendizaje_linea_base", BOSQUE: "aprendizaje_bosque",
                        PERCEPTRON: "aprendizaje_perceptron"}
 
 AVISO = "% Generado por src/tablas.py. No editar a mano."
-NOMBRE_ESQUEMA = {UNIDAD: "Unidad experimental", ALTURA: "Altura", POSICION: "Posición", ANILLO: "Anillo"}
+NOMBRE_ESQUEMA = {PUNTO_ALTURA: "Punto-altura", ALTURA: "Altura", POSICION: "Posición", ANILLO: "Anillo"}
 ORDEN_ESQUEMAS = {e: i for i, e in enumerate(ESQUEMAS)}
 NOMBRE_VARIABLE = {"radial_cm": "Distancia radial", "altura_cm": "Altura", "d_cm": "Distancia al emisor",
                    "phi_grados": "Ángulo de irradiación", "usuarios": "Carga", "lux": "Iluminancia",
@@ -215,13 +215,13 @@ def tabla_entradas(resumen) -> str:
     filas = []
     for configuracion in CONFIGURACIONES:
         fila = [configuracion.capitalize()]
-        for esquema in (ALTURA, UNIDAD):
+        for esquema in (ALTURA, PUNTO_ALTURA):
             s = elegir(resumen, esquema=esquema, regimen=SINTETICOS, configuracion=configuracion,
                        modelo=MODELO_SELECCIONADO)
             fila += [num(s["MAE"], 1), num(s["AUC_PR"]), num(s["MCC"])]
         filas.append(fila)
-    return tabular("lcccccc", ["Entradas", "MAE altura", "AUC-PR altura", "MCC altura", "MAE unidad",
-                               "AUC-PR unidad", "MCC unidad"], filas)
+    return tabular("lcccccc", ["Entradas", "MAE altura", "AUC-PR altura", "MCC altura", "MAE punto-altura",
+                               "AUC-PR punto-altura", "MCC punto-altura"], filas)
 
 
 def filas_diferencia(t: pd.DataFrame, etiqueta) -> list:
@@ -259,12 +259,29 @@ def tabla_aporte(t: pd.DataFrame) -> str:
 
 
 def tabla_ponderacion(t: pd.DataFrame) -> str:
-    return tabular("lcccccc", ["Configuración"] + ENCABEZADO_DIF,
-                   filas_diferencia(t, lambda r: r["configuracion"].capitalize()))
+    return tabular("lcccccc", ["Partición y configuración"] + ENCABEZADO_DIF, filas_diferencia(
+        por_esquema(t), lambda r: f"{NOMBRE_ESQUEMA[r['esquema']]}, {r['configuracion']}"))
+
+
+def tabla_bases(ic: pd.DataFrame) -> str:
+    """Referencias sin aprendizaje: la mediana del entrenamiento y Hill calibrado en el pliegue."""
+    filas = []
+    for esquema in ESQUEMAS:
+        m = elegir(ic, esquema=esquema, regimen=MEDICIONES, configuracion=SIN_ENTRADAS, modelo=MEDIANA)
+        h = elegir(ic, esquema=esquema, regimen=MEDICIONES, configuracion=REFERENCIA, modelo=HILL_DIRECTO)
+        filas.append([NOMBRE_ESQUEMA[esquema], num(m["MAE"], 1), num(m["AUC_PR"]), num(h["MAE"], 1),
+                      num(h["R2"]), num(h["AUC_PR"]), num(h["MCC"])])
+    return tabular("lcccccc", ["Partición", "MAE mediana", "AUC-PR prevalencia", "MAE Hill", "R² Hill",
+                               "AUC-PR Hill", "MCC Hill"], filas)
+
+
+def tabla_frente_bases(t: pd.DataFrame) -> str:
+    return tabular("lcccccc", ["Partición, configuración y referencia"] + ENCABEZADO_DIF, filas_diferencia(
+        por_esquema(t), lambda r: f"{NOMBRE_ESQUEMA[r['esquema']]}, {r['configuracion']}, frente a {r['frente_a']}"))
 
 
 def tabla_particiones_modelo(resumen: pd.DataFrame, modelo: str) -> str:
-    """Desempeño de un modelo en las cuatro particiones, entrenando con sintéticos ponderados."""
+    """Desempeño de un modelo en las cuatro particiones, entrenando con sintéticos sin ponderar."""
     filas = []
     for esquema in ESQUEMAS:
         for configuracion in (SIN_COORDENADAS, REFERENCIA):
@@ -280,6 +297,12 @@ def tabla_confusion_modelo(c: pd.DataFrame, modelo: str) -> str:
                "FP": "No supera y se predice que supera", "VN": "No supera y se predice que no"}
     filas = [[nombre, *[str(int(elegir(c, configuracion=cf, modelo=modelo)[clave]))
                         for cf in (SIN_COORDENADAS, REFERENCIA)]] for clave, nombre in nombres.items()]
+
+    def umbral(cf):
+        f = elegir(c, configuracion=cf, modelo=modelo)
+        return num(f["umbral_min"]) if f["umbral_min"] == f["umbral_max"] else             f"{num(f['umbral_min'])} a {num(f['umbral_max'])}"
+
+    filas.append(["Umbral elegido en el ciclo interno", *[umbral(cf) for cf in (SIN_COORDENADAS, REFERENCIA)]])
     return tabular("lcc", ["Registro medido y predicción", "Sin coordenadas", "Referencia"], filas)
 
 
@@ -338,6 +361,8 @@ def generar_tablas(carac: dict, retencion, incerteza: dict, distribuciones, comp
     escribir("entre_modelos", tabla_entre_modelos(comparacion["entre_modelos"]))
     escribir("aporte", tabla_aporte(comparacion["aporte_sinteticos"]))
     escribir("ponderacion", tabla_ponderacion(comparacion["ponderacion"]))
+    escribir("bases", tabla_bases(comparacion["intervalos"]))
+    escribir("frente_bases", tabla_frente_bases(comparacion["frente_bases"]))
     escribir("importancia", tabla_importancia(comparacion["importancia"]))
     for modelo, archivo in ARCHIVO_APRENDIZAJE.items():
         escribir(f"{archivo}_particiones", tabla_particiones_modelo(comparacion["resumen"], modelo))

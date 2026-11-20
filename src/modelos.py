@@ -2,13 +2,22 @@
 
 Cada estrategia resuelve la regresión de la subida y su clasificación respecto de los
 50 Mbit/s de referencia, con las mismas particiones, entradas y semillas. Toda partición
-respeta la unidad experimental, y el modelo físico-empírico se recalibra en cada pliegue
-sin las mediciones retenidas, de modo que estas no intervienen en ninguna etapa previa.
+respeta el grupo punto-altura, que comparte iluminancia y geometría entre las dos cargas,
+y el modelo físico-empírico se recalibra en cada pliegue sin las mediciones retenidas, de
+modo que estas no intervienen en ninguna etapa previa.
 
-Cuatro esquemas miden la generalización: pliegues agrupados por unidad, retención de altura,
-de posición y de anillo. Los hiperparámetros se eligen con un ciclo interno que nunca ve el
-pliegue externo. Hay solo 11 casos positivos, así que los intervalos remuestrean las unidades
-experimentales y son los que deciden si una diferencia es real.
+Cuatro esquemas miden la generalización: pliegues agrupados por punto-altura, retención de
+altura, de posición y de anillo. Los hiperparámetros y el umbral de clasificación se eligen
+con un ciclo interno que nunca ve el pliegue externo.
+
+El régimen principal entrena con sintéticos sin ponderar, cuyo dominio es el volumen uniforme
+del recinto y no depende de ningún pliegue. La ponderación por importancia se evalúa aparte,
+porque usa la geometría de las 81 mediciones, incluida la retenida: es un supuesto
+transductivo que se declara.
+
+Todas las métricas, diferencias e intervalos usan un solo estimador: la predicción promedio de
+los sorteos sintéticos. Hay solo 11 casos positivos, así que los intervalos remuestrean grupos
+punto-altura y son los que deciden si una diferencia es real.
 """
 import time
 import zlib
@@ -16,7 +25,6 @@ import zlib
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
-from scipy.stats import rankdata
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.metrics import (average_precision_score, balanced_accuracy_score, matthews_corrcoef,
@@ -26,15 +34,18 @@ from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from .modelo_fisico import ALTURAS, calibrar, metricas
+from .modelo_fisico import ALTURAS, calibrar, hill, metricas, predecir
 from .rutas import REFERENCIA_SUBIDA, SEMILLA
 from .sintetico import N_FILAS, pesos_importancia, posiciones_continuas, simular
 
 LINEA_BASE, BOSQUE, PERCEPTRON = "línea base", "bosque aleatorio", "perceptrón multicapa"
 MODELOS = (LINEA_BASE, BOSQUE, PERCEPTRON)
 MODELO_SELECCIONADO = BOSQUE
+# Referencias sin aprendizaje: el modelo físico calibrado en el pliegue y la mediana.
+HILL_DIRECTO, MEDIANA = "Hill directo", "mediana"
+BASES = (HILL_DIRECTO, MEDIANA)
 GEOMETRIA = ["radial_cm", "altura_cm", "d_cm", "phi_grados"]
-SIN_COORDENADAS, REFERENCIA = "sin coordenadas", "referencia"
+SIN_COORDENADAS, REFERENCIA, SIN_ENTRADAS = "sin coordenadas", "referencia", "sin entradas"
 CONFIGURACIONES = {
     "solo iluminancia": ["lux"],
     "solo latencia": ["latencia_ms"],
@@ -42,10 +53,9 @@ CONFIGURACIONES = {
     SIN_COORDENADAS: ["lux", "latencia_ms", "usuarios"],
     REFERENCIA: ["lux", "latencia_ms", "usuarios"] + GEOMETRIA,
 }
-SINTETICOS, MEDICIONES = "sintéticos ponderados", "solo mediciones"
-SIN_PONDERAR = "sintéticos sin ponderar"
-UNIDAD, ALTURA, POSICION, ANILLO = "unidad", "altura", "posición", "anillo"
-ESQUEMAS = (UNIDAD, ALTURA, POSICION, ANILLO)
+SINTETICOS, PONDERADOS, MEDICIONES = "sintéticos", "sintéticos ponderados", "solo mediciones"
+PUNTO_ALTURA, ALTURA, POSICION, ANILLO = "punto-altura", "altura", "posición", "anillo"
+ESQUEMAS = (PUNTO_ALTURA, ALTURA, POSICION, ANILLO)
 REPETICIONES = 5
 REPETICIONES_IMPORTANCIA = 3
 BOOTSTRAP = 2000
@@ -54,6 +64,7 @@ PLIEGUES = 5
 PLIEGUES_INTERNOS = 3
 ARBOLES, ARBOLES_INTERNOS = 300, 60
 FILAS_CICLO_INTERNO = 800
+UMBRALES = np.round(np.arange(0.05, 0.951, 0.05), 2)
 GRILLAS = {
     LINEA_BASE: [{}],
     # Hoja mínima como fracción: 20, 50 y 100 filas con 4.000 sintéticos.
@@ -66,6 +77,11 @@ INTERPRETABILIDAD = {
     PERCEPTRON: "Baja: solo se interpreta con técnicas externas.",
 }
 METRICAS = ("R2", "MAE", "AUC_PR", "MCC")
+LLAVE = ["esquema", "regimen", "configuracion", "modelo"]
+
+
+def grupos_punto_altura(reales: pd.DataFrame) -> np.ndarray:
+    return (reales["punto"].astype(str) + "-" + reales["altura_cm"].astype(str)).values
 
 
 def tubo(estimador, escalar: bool = True) -> Pipeline:
@@ -103,11 +119,24 @@ def entrenar(modelo: str, columnas, base: pd.DataFrame, pesos, semilla: int, hip
     return regresor, clasificador
 
 
-def predecir(regresor, clasificador, prueba: pd.DataFrame, columnas) -> tuple:
+def predecir_modelo(regresor, clasificador, prueba: pd.DataFrame, columnas) -> tuple:
     pred = regresor.predict(prueba[columnas])
     if isinstance(clasificador, float):
         return pred, np.full(len(prueba), clasificador)
     return pred, clasificador.predict_proba(prueba[columnas])[:, 1]
+
+
+def ciclo_interno(base: pd.DataFrame, pesos, semilla: int, grupos=None) -> tuple:
+    """Submuestra de hasta 800 filas y sus tres pliegues internos, agrupados si hay grupos."""
+    if len(base) > FILAS_CICLO_INTERNO:
+        indice = np.random.default_rng(semilla).choice(len(base), FILAS_CICLO_INTERNO, replace=False)
+        base, pesos = base.iloc[indice], pesos[indice]
+        grupos = None if grupos is None else grupos[indice]
+    if grupos is not None:
+        pliegues = list(GroupKFold(PLIEGUES_INTERNOS).split(base, groups=grupos))
+    else:
+        pliegues = list(KFold(PLIEGUES_INTERNOS, shuffle=True, random_state=semilla).split(base))
+    return base, pesos, pliegues
 
 
 def elegir_hiper(modelo: str, columnas, base: pd.DataFrame, pesos, semilla: int, grupos=None) -> dict:
@@ -115,12 +144,7 @@ def elegir_hiper(modelo: str, columnas, base: pd.DataFrame, pesos, semilla: int,
     grilla = GRILLAS[modelo]
     if len(grilla) == 1:
         return grilla[0]
-    if len(base) > FILAS_CICLO_INTERNO:
-        indice = np.random.default_rng(semilla).choice(len(base), FILAS_CICLO_INTERNO, replace=False)
-        base, pesos = base.iloc[indice], pesos[indice]
-    divisor = GroupKFold(PLIEGUES_INTERNOS) if grupos is not None else KFold(
-        PLIEGUES_INTERNOS, shuffle=True, random_state=semilla)
-    pliegues = list(divisor.split(base, groups=grupos[:len(base)] if grupos is not None else None))
+    base, pesos, pliegues = ciclo_interno(base, pesos, semilla, grupos)
     y = base["subida_mbps"].values
 
     def error(hiper) -> float:
@@ -136,12 +160,39 @@ def elegir_hiper(modelo: str, columnas, base: pd.DataFrame, pesos, semilla: int,
     return min(grilla, key=error)
 
 
+def elegir_umbral(modelo: str, columnas, base: pd.DataFrame, pesos, semilla: int, hiper: dict,
+                  grupos=None) -> float:
+    """Umbral que maximiza la exactitud balanceada con predicciones fuera de pliegue internas.
+
+    La exactitud balanceada pesa igual un falso negativo que un falso positivo relativos a su
+    clase, y no depende de la prevalencia, que en los sintéticos difiere de la medida. Ante
+    empates se elige el umbral más cercano a 0,5.
+    """
+    base, pesos, pliegues = ciclo_interno(base, pesos, semilla, grupos)
+    cierto = base["subida_mbps"].values >= REFERENCIA_SUBIDA
+    puntaje = np.full(len(base), np.nan)
+    for tr, va in pliegues:
+        if cierto[tr].min() == cierto[tr].max():
+            continue
+        _, clasificador = construir(modelo, len(tr), semilla, hiper, arboles=ARBOLES_INTERNOS)
+        clasificador.fit(base.iloc[tr][columnas], cierto[tr],
+                         modelo__sample_weight=pesos[tr] * peso_de_clase(cierto[tr]))
+        puntaje[va] = clasificador.predict_proba(base.iloc[va][columnas])[:, 1]
+    ok = ~np.isnan(puntaje)
+    if ok.sum() == 0 or cierto[ok].min() == cierto[ok].max():
+        return 0.5
+    exactitud = np.array([balanced_accuracy_score(cierto[ok], puntaje[ok] >= u, sample_weight=pesos[ok])
+                          for u in UMBRALES])
+    candidatos = UMBRALES[exactitud >= exactitud.max() - 1e-9]
+    return float(candidatos[np.argmin(np.abs(candidatos - 0.5))])
+
+
 def particiones(reales: pd.DataFrame, esquema: str) -> list:
-    if esquema == UNIDAD:
+    if esquema == PUNTO_ALTURA:
         clase = reales["subida_mbps"].values >= REFERENCIA_SUBIDA
         divisor = StratifiedGroupKFold(PLIEGUES, shuffle=True, random_state=SEMILLA)
         return [(f"pliegue {i}", np.isin(np.arange(len(reales)), te))
-                for i, (_, te) in enumerate(divisor.split(reales, clase, reales["unidad"]))]
+                for i, (_, te) in enumerate(divisor.split(reales, clase, grupos_punto_altura(reales)))]
     columna = {ALTURA: "altura_cm", POSICION: "punto", ANILLO: "zona"}[esquema]
     return [(str(v), (reales[columna] == v).values) for v in sorted(reales[columna].unique())]
 
@@ -151,41 +202,54 @@ def evaluar_pliegue(reales, esquema, pliegue, fuera, repeticiones, configuracion
     semilla = SEMILLA + zlib.crc32(f"{esquema}{pliegue}".encode()) % 100_000
     filas, elegidos = [], []
 
-    def evaluar(regimen, configuracion, modelo, repeticion, base, pesos, hiper):
-        columnas = CONFIGURACIONES[configuracion]
-        ajustados = entrenar(modelo, columnas, base, pesos, semilla + repeticion, hiper)
-        pred, puntaje = predecir(*ajustados, te, columnas)
+    def registrar(regimen, configuracion, modelo, repeticion, pred, puntaje, umbral):
         filas.append(pd.DataFrame({
             "esquema": esquema, "regimen": regimen, "configuracion": configuracion, "modelo": modelo,
             "repeticion": repeticion, "registro": te["registro"].values, "pred": pred,
-            "puntaje": puntaje}))
+            "puntaje": puntaje, "umbral": umbral}))
 
-    unos = np.ones(len(tr))
+    def evaluar(regimen, configuracion, modelo, repeticion, base, pesos, hiper, umbral):
+        columnas = CONFIGURACIONES[configuracion]
+        ajustados = entrenar(modelo, columnas, base, pesos, semilla + repeticion, hiper)
+        registrar(regimen, configuracion, modelo, repeticion, *predecir_modelo(*ajustados, te, columnas), umbral)
+
+    # Solo mediciones, con ciclo interno agrupado por punto-altura.
+    unos, grupos = np.ones(len(tr)), grupos_punto_altura(tr)
     for configuracion in configuraciones:
+        columnas = CONFIGURACIONES[configuracion]
         for modelo in MODELOS:
-            hiper = elegir_hiper(modelo, CONFIGURACIONES[configuracion], tr, unos, semilla,
-                                 grupos=tr["unidad"].values)
-            evaluar(MEDICIONES, configuracion, modelo, 0, tr, unos, hiper)
-            elegidos.append({"regimen": MEDICIONES, "modelo": modelo, "hiper": str(hiper)})
+            hiper = elegir_hiper(modelo, columnas, tr, unos, semilla, grupos=grupos)
+            umbral = elegir_umbral(modelo, columnas, tr, unos, semilla, hiper, grupos=grupos)
+            evaluar(MEDICIONES, configuracion, modelo, 0, tr, unos, hiper, umbral)
+            elegidos.append({"regimen": MEDICIONES, "modelo": modelo, "hiper": str(hiper), "umbral": umbral})
 
+    # Referencias sin aprendizaje. Hill conoce la posición; la mediana no usa entradas.
     sim = calibrar(tr)
-    hiper_sintetico = {}
+    hill_pred = predecir(hill, sim["subida"], te)
+    registrar(MEDICIONES, REFERENCIA, HILL_DIRECTO, 0, hill_pred, hill_pred, REFERENCIA_SUBIDA)
+    prevalencia = float((tr["subida_mbps"] >= REFERENCIA_SUBIDA).mean())
+    registrar(MEDICIONES, SIN_ENTRADAS, MEDIANA, 0, np.full(len(te), tr["subida_mbps"].median()),
+              np.full(len(te), prevalencia), 0.5)
+
+    # Sintéticos sin ponderar, y la variante ponderada para el modelo seleccionado.
+    ajustes = {}
     for repeticion in range(repeticiones):
         rng = np.random.default_rng(semilla + repeticion)
         sint = simular(sim, posiciones_continuas(N_FILAS, rng), rng)
-        pesos = pesos_importancia(sint, reales)
+        unos_sint = np.ones(len(sint))
+        ponderados = pesos_importancia(sint, reales)
         for configuracion in configuraciones:
+            columnas = CONFIGURACIONES[configuracion]
             for modelo in MODELOS:
                 clave = (configuracion, modelo)
-                if clave not in hiper_sintetico:
-                    hiper_sintetico[clave] = elegir_hiper(modelo, CONFIGURACIONES[configuracion], sint,
-                                                          pesos, semilla)
-                    elegidos.append({"regimen": SINTETICOS, "modelo": modelo,
-                                     "hiper": str(hiper_sintetico[clave])})
-                evaluar(SINTETICOS, configuracion, modelo, repeticion, sint, pesos, hiper_sintetico[clave])
-                if esquema == ALTURA and modelo == MODELO_SELECCIONADO and configuracion in (SIN_COORDENADAS, REFERENCIA):
-                    evaluar(SIN_PONDERAR, configuracion, modelo, repeticion, sint, np.ones(len(sint)),
-                            hiper_sintetico[clave])
+                if clave not in ajustes:
+                    hiper = elegir_hiper(modelo, columnas, sint, unos_sint, semilla)
+                    ajustes[clave] = hiper, elegir_umbral(modelo, columnas, sint, unos_sint, semilla, hiper)
+                    elegidos.append({"regimen": SINTETICOS, "modelo": modelo, "hiper": str(ajustes[clave][0]),
+                                     "umbral": ajustes[clave][1]})
+                evaluar(SINTETICOS, configuracion, modelo, repeticion, sint, unos_sint, *ajustes[clave])
+                if modelo == MODELO_SELECCIONADO and configuracion in (SIN_COORDENADAS, REFERENCIA):
+                    evaluar(PONDERADOS, configuracion, modelo, repeticion, sint, ponderados, *ajustes[clave])
     return pd.concat(filas, ignore_index=True), elegidos
 
 
@@ -194,77 +258,94 @@ def predicciones(reales: pd.DataFrame, repeticiones: int, esquemas, configuracio
     partes = Parallel(n_jobs=-1)(delayed(evaluar_pliegue)(reales, e, p, f, repeticiones, configuraciones)
                                  for e, p, f in tareas)
     elegidos = pd.DataFrame([f for _, lista in partes for f in lista])
-    tabla = (elegidos.groupby(["regimen", "modelo", "hiper"]).size().reset_index(name="veces")
+    tabla = (elegidos.groupby(["regimen", "modelo", "hiper", "umbral"]).size().reset_index(name="veces")
              .sort_values(["regimen", "modelo", "veces"], ascending=[True, True, False]))
     return pd.concat([t for t, _ in partes], ignore_index=True), tabla
 
 
-def fila_metricas(y, pred, puntaje) -> dict:
+def promedios(reales: pd.DataFrame, t: pd.DataFrame) -> dict:
+    """Predicción promedio de los sorteos, por combinación y en el orden de los registros."""
+    salida = {}
+    for clave, g in t.groupby(LLAVE):
+        m = g.groupby("registro")[["pred", "puntaje", "umbral"]].mean().reindex(reales["registro"])
+        salida[clave] = m["pred"].values, m["puntaje"].values, m["umbral"].values
+    return salida
+
+
+def fila_metricas(y, pred, puntaje, umbral) -> dict:
     cierto = y >= REFERENCIA_SUBIDA
-    clase = puntaje >= 0.5
+    clase = puntaje >= umbral
     return {**metricas(y, pred), "AUC_PR": average_precision_score(cierto, puntaje),
             "exactitud_balanceada": balanced_accuracy_score(cierto, clase),
             "MCC": matthews_corrcoef(cierto, clase), "AUC": roc_auc_score(cierto, puntaje)}
 
 
 def resumen(reales: pd.DataFrame, t: pd.DataFrame) -> pd.DataFrame:
-    """Métricas por repetición, promediadas. La desviación refleja el sorteo sintético."""
-    y = reales.set_index("registro")["subida_mbps"]
-    llave = ["esquema", "regimen", "configuracion", "modelo"]
+    """Métricas de la predicción promedio. La desviación entre sorteos se informa aparte."""
+    y = reales["subida_mbps"].values
+    medido = reales.set_index("registro")["subida_mbps"].reindex(t["registro"]).values
+    mae = (t.assign(error=np.abs(t["pred"].values - medido))
+           .groupby(LLAVE + ["repeticion"])["error"].mean().groupby(level=LLAVE))
+    desviacion, sorteos = mae.std(), mae.size()
     filas = []
-    for clave, g in t.groupby(llave + ["repeticion"]):
-        filas.append(dict(zip(llave + ["repeticion"], clave),
-                          **fila_metricas(y.loc[g["registro"]].values, g["pred"].values,
-                                          g["puntaje"].values)))
-    r = pd.DataFrame(filas)
-    media = r.groupby(llave, as_index=False).mean(numeric_only=True).drop(columns="repeticion")
-    desv = r.groupby(llave, as_index=False)[["MAE", "AUC_PR"]].std()
-    return media.assign(MAE_desv=desv["MAE"], AUC_PR_desv=desv["AUC_PR"])
+    for clave, (pred, puntaje, umbral) in promedios(reales, t).items():
+        filas.append({**dict(zip(LLAVE, clave)), **fila_metricas(y, pred, puntaje, umbral),
+                      "MAE_desv_sorteos": desviacion.loc[clave], "sorteos": int(sorteos.loc[clave])})
+    return pd.DataFrame(filas)
 
 
-def auc_pr_rapido(cierto, s) -> float:
+def precision_promedio(cierto, s) -> float:
+    """Average precision con empates como scikit-learn: cada valor distinto es un umbral."""
     if cierto.sum() == 0:
         return np.nan
-    c = cierto[np.argsort(-s, kind="mergesort")]
-    precision = np.cumsum(c) / np.arange(1, len(c) + 1)
-    return (precision * c).sum() / c.sum()
+    orden = np.argsort(-s, kind="mergesort")
+    s, c = s[orden], cierto[orden]
+    vp, fp = np.cumsum(c), np.cumsum(~c)
+    corte = np.r_[np.flatnonzero(np.diff(s)), len(s) - 1]
+    vp, fp = vp[corte], fp[corte]
+    return float((np.diff(np.r_[0, vp / vp[-1]]) * vp / (vp + fp)).sum())
 
 
 def mcc_rapido(cierto, clase) -> float:
+    """Como scikit-learn, vale 0 cuando una fila o columna de la matriz de confusión está vacía."""
     vp, vn = (cierto & clase).sum(), (~cierto & ~clase).sum()
     fp, fn = (~cierto & clase).sum(), (cierto & ~clase).sum()
     d = float(vp + fp) * (vp + fn) * (vn + fp) * (vn + fn)
     return (vp * vn - fp * fn) / np.sqrt(d) if d > 0 else 0.0
 
 
-def metricas_rapidas(y, p, cierto, s) -> tuple:
+def metricas_rapidas(y, p, cierto, s, u) -> tuple:
     return (1 - ((y - p) ** 2).sum() / ((y - y.mean()) ** 2).sum(), np.abs(y - p).mean(),
-            auc_pr_rapido(cierto, s), mcc_rapido(cierto, s >= 0.5))
+            precision_promedio(cierto, s), mcc_rapido(cierto, s >= u))
 
 
 def remuestreos(reales: pd.DataFrame, n: int) -> list:
-    """Remuestrea unidades experimentales: los dos PC de un punto van siempre juntos."""
+    """Remuestrea grupos punto-altura: las dos cargas de un punto y altura van siempre juntas."""
     rng = np.random.default_rng(SEMILLA)
-    grupos = [np.where(reales["unidad"].values == u)[0] for u in reales["unidad"].unique()]
+    etiquetas = grupos_punto_altura(reales)
+    grupos = [np.flatnonzero(etiquetas == g) for g in pd.unique(etiquetas)]
     return [np.concatenate([grupos[i] for i in rng.integers(0, len(grupos), len(grupos))])
             for _ in range(n)]
 
 
 def intervalos(reales: pd.DataFrame, t: pd.DataFrame, n: int = BOOTSTRAP) -> dict:
-    """Intervalos al 95 % del promedio de predicciones de cada combinación, y sus diferencias."""
+    """Intervalos al 95 % de la predicción promedio de cada combinación, y de sus diferencias.
+
+    El punto es la métrica de la predicción promedio sobre las 81 mediciones; la diferencia
+    puntual es la resta de esos puntos, y el intervalo, el percentil de las diferencias
+    remuestreadas.
+    """
     y = reales["subida_mbps"].values
     cierto = y >= REFERENCIA_SUBIDA
     indices = remuestreos(reales, n)
-    muestras, filas = {}, []
-    for clave, g in t.groupby(["esquema", "regimen", "configuracion", "modelo"]):
-        m = g.groupby("registro")[["pred", "puntaje"]].mean().reindex(reales["registro"])
-        p, s = m["pred"].values, m["puntaje"].values
-        muestras[clave] = np.array([metricas_rapidas(y[i], p[i], cierto[i], s[i]) for i in indices])
+    muestras, puntos, filas = {}, {}, []
+    for clave, (p, s, u) in promedios(reales, t).items():
+        muestras[clave] = np.array([metricas_rapidas(y[i], p[i], cierto[i], s[i], u[i]) for i in indices])
+        puntos[clave] = np.array(metricas_rapidas(y, p, cierto, s, u))
         bajo, alto = np.nanpercentile(muestras[clave], [2.5, 97.5], axis=0)
-        punto = metricas_rapidas(y, p, cierto, s)
-        fila = dict(zip(("esquema", "regimen", "configuracion", "modelo"), clave))
+        fila = dict(zip(LLAVE, clave))
         for i, nombre in enumerate(METRICAS):
-            fila.update({nombre: punto[i], f"{nombre}_bajo": bajo[i], f"{nombre}_alto": alto[i]})
+            fila.update({nombre: puntos[clave][i], f"{nombre}_bajo": bajo[i], f"{nombre}_alto": alto[i]})
         filas.append(fila)
 
     def diferencia(a, b) -> dict:
@@ -272,41 +353,55 @@ def intervalos(reales: pd.DataFrame, t: pd.DataFrame, n: int = BOOTSTRAP) -> dic
         bajo, alto = np.nanpercentile(d, [2.5, 97.5], axis=0)
         fila = {}
         for i, nombre in enumerate(METRICAS):
-            fila.update({f"dif_{nombre}": np.nanmean(d[:, i]), f"{nombre}_bajo": bajo[i],
-                         f"{nombre}_alto": alto[i], f"{nombre}_excluye_0": bool(bajo[i] > 0 or alto[i] < 0)})
+            fila.update({f"dif_{nombre}": puntos[a][i] - puntos[b][i], f"{nombre}_bajo": bajo[i],
+                         f"{nombre}_alto": alto[i], f"{nombre}_excluye_0": bool(bajo[i] > 0 or alto[i] < 0),
+                         f"{nombre}_identicas": bool(np.all(d[:, i] == 0))})
         return fila
 
     esquemas = sorted({c[0] for c in muestras})
-    entre, penalizacion, aporte, ponderacion = [], [], [], []
+    entre, bases, penalizacion, aporte, ponderacion = [], [], [], [], []
     for esquema in esquemas:
         for regimen in (SINTETICOS, MEDICIONES):
             for configuracion in (SIN_COORDENADAS, REFERENCIA):
+                bosque = (esquema, regimen, configuracion, BOSQUE)
+                if bosque not in muestras:
+                    continue
                 for otro in (LINEA_BASE, PERCEPTRON):
                     entre.append({"esquema": esquema, "regimen": regimen, "configuracion": configuracion,
                                   "frente_a": otro,
-                                  **diferencia((esquema, regimen, configuracion, BOSQUE),
-                                               (esquema, regimen, configuracion, otro))})
+                                  **diferencia(bosque, (esquema, regimen, configuracion, otro))})
             for modelo in MODELOS:
-                penalizacion.append({"esquema": esquema, "regimen": regimen, "modelo": modelo,
-                                     **diferencia((esquema, regimen, REFERENCIA, modelo),
-                                                  (esquema, regimen, SIN_COORDENADAS, modelo))})
+                if (esquema, regimen, REFERENCIA, modelo) in muestras:
+                    penalizacion.append({"esquema": esquema, "regimen": regimen, "modelo": modelo,
+                                         **diferencia((esquema, regimen, REFERENCIA, modelo),
+                                                      (esquema, regimen, SIN_COORDENADAS, modelo))})
+        referencias = {HILL_DIRECTO: (esquema, MEDICIONES, REFERENCIA, HILL_DIRECTO),
+                       MEDIANA: (esquema, MEDICIONES, SIN_ENTRADAS, MEDIANA)}
         for configuracion in (SIN_COORDENADAS, REFERENCIA):
+            bosque = (esquema, SINTETICOS, configuracion, BOSQUE)
+            if bosque not in muestras:
+                continue
+            for nombre, clave in referencias.items():
+                # Hill conoce la posición: solo se contrasta con la configuración de referencia.
+                if nombre == HILL_DIRECTO and configuracion != REFERENCIA:
+                    continue
+                bases.append({"esquema": esquema, "configuracion": configuracion, "frente_a": nombre,
+                              **diferencia(bosque, clave)})
             for modelo in MODELOS:
-                aporte.append({"esquema": esquema, "configuracion": configuracion, "modelo": modelo,
-                               **diferencia((esquema, SINTETICOS, configuracion, modelo),
-                                            (esquema, MEDICIONES, configuracion, modelo))})
-            clave = (esquema, SIN_PONDERAR, configuracion, MODELO_SELECCIONADO)
-            if clave in muestras:
+                if (esquema, MEDICIONES, configuracion, modelo) in muestras:
+                    aporte.append({"esquema": esquema, "configuracion": configuracion, "modelo": modelo,
+                                   **diferencia((esquema, SINTETICOS, configuracion, modelo),
+                                                (esquema, MEDICIONES, configuracion, modelo))})
+            if (esquema, PONDERADOS, configuracion, BOSQUE) in muestras:
                 ponderacion.append({"esquema": esquema, "configuracion": configuracion,
-                                    **diferencia((esquema, SINTETICOS, configuracion, MODELO_SELECCIONADO),
-                                                 clave)})
+                                    **diferencia((esquema, PONDERADOS, configuracion, BOSQUE), bosque)})
     return {"intervalos": pd.DataFrame(filas), "entre_modelos": pd.DataFrame(entre),
-            "penalizacion": pd.DataFrame(penalizacion), "aporte_sinteticos": pd.DataFrame(aporte),
-            "ponderacion": pd.DataFrame(ponderacion)}
+            "frente_bases": pd.DataFrame(bases), "penalizacion": pd.DataFrame(penalizacion),
+            "aporte_sinteticos": pd.DataFrame(aporte), "ponderacion": pd.DataFrame(ponderacion)}
 
 
 def desglose(reales: pd.DataFrame, t: pd.DataFrame) -> pd.DataFrame:
-    """Desempeño por carga y altura en mediciones retenidas, promediando sorteos."""
+    """Desempeño por carga y altura en mediciones retenidas, con la predicción promedio."""
     m = (t[(t["esquema"] == ALTURA) & (t["regimen"] == SINTETICOS)]
          .groupby(["configuracion", "modelo", "registro"], as_index=False)[["pred", "puntaje"]].mean()
          .merge(reales[["registro", "usuarios", "altura_cm", "subida_mbps"]], on="registro"))
@@ -317,17 +412,17 @@ def desglose(reales: pd.DataFrame, t: pd.DataFrame) -> pd.DataFrame:
             cierto = y >= REFERENCIA_SUBIDA
             filas.append({"corte": corte, "valor": clave[2], "configuracion": clave[0], "modelo": clave[1],
                           "registros": len(g), "sobre_50": int(cierto.sum()), **metricas(y, g["pred"]),
-                          "AUC_PR": auc_pr_rapido(cierto, g["puntaje"].values)})
+                          "sesgo": float((g["pred"] - y).mean()),
+                          "AUC_PR": precision_promedio(cierto, g["puntaje"].values)})
     return pd.DataFrame(filas).sort_values(["corte", "valor", "configuracion", "modelo"])
 
 
 def importancia_repeticion(reales, sim_parcial, repeticion, configuraciones) -> list:
     """Cambio de error y de AUC-PR al permutar cada variable en la altura retenida."""
-    bases, pesos = {}, {}
+    bases = {}
     rng = np.random.default_rng(SEMILLA + 300 + repeticion)
     for h, s in sim_parcial.items():
         bases[h] = simular(s, posiciones_continuas(N_FILAS, rng), rng)
-        pesos[h] = pesos_importancia(bases[h], reales)
     y = np.concatenate([reales.loc[reales["altura_cm"] == h, "subida_mbps"].values for h in bases])
     cierto = y >= REFERENCIA_SUBIDA
     filas = []
@@ -336,7 +431,7 @@ def importancia_repeticion(reales, sim_parcial, repeticion, configuraciones) -> 
         hiper = GRILLAS[modelo][min(1, len(GRILLAS[modelo]) - 1)]
         for configuracion in configuraciones:
             columnas = CONFIGURACIONES[configuracion]
-            ajustados = {h: entrenar(modelo, columnas, b, pesos[h], SEMILLA + repeticion, hiper)
+            ajustados = {h: entrenar(modelo, columnas, b, np.ones(len(b)), SEMILLA + repeticion, hiper)
                          for h, b in bases.items()}
 
             def puntuar(cambiar=None) -> tuple:
@@ -345,10 +440,10 @@ def importancia_repeticion(reales, sim_parcial, repeticion, configuraciones) -> 
                     te = reales[reales["altura_cm"] == h].copy()
                     if cambiar is not None:
                         te[cambiar] = rng.permutation(te[cambiar].values)
-                    pred, puntaje = predecir(regresor, clasificador, te, columnas)
+                    pred, puntaje = predecir_modelo(regresor, clasificador, te, columnas)
                     p.append(pred)
                     s.append(puntaje)
-                return np.abs(y - np.concatenate(p)).mean(), auc_pr_rapido(cierto, np.concatenate(s))
+                return np.abs(y - np.concatenate(p)).mean(), precision_promedio(cierto, np.concatenate(s))
 
             mae_base, auc_base = puntuar()
             for columna in columnas:
@@ -360,6 +455,7 @@ def importancia_repeticion(reales, sim_parcial, repeticion, configuraciones) -> 
 
 
 def importancia(reales: pd.DataFrame, repeticiones: int = REPETICIONES_IMPORTANCIA) -> pd.DataFrame:
+    """Importancia por permutación con hiperparámetros fijos y sintéticos sin ponderar."""
     sim_parcial = {h: calibrar(reales[reales["altura_cm"] != h]) for h in ALTURAS}
     partes = Parallel(n_jobs=-1)(delayed(importancia_repeticion)(reales, sim_parcial, r,
                                                                  (SIN_COORDENADAS, REFERENCIA))
@@ -370,16 +466,17 @@ def importancia(reales: pd.DataFrame, repeticiones: int = REPETICIONES_IMPORTANC
 
 
 def confusion(reales: pd.DataFrame, t: pd.DataFrame) -> pd.DataFrame:
-    """Matriz de confusión respecto de la referencia en retención de altura, con el puntaje promedio."""
+    """Matriz de confusión respecto de la referencia en retención de altura, con la predicción promedio."""
     m = (t[(t["esquema"] == ALTURA) & (t["regimen"] == SINTETICOS)]
-         .groupby(["configuracion", "modelo", "registro"], as_index=False)["puntaje"].mean()
+         .groupby(["configuracion", "modelo", "registro"], as_index=False)[["puntaje", "umbral"]].mean()
          .merge(reales[["registro", "subida_mbps"]], on="registro"))
     filas = []
     for (configuracion, modelo), g in m.groupby(["configuracion", "modelo"]):
-        cierto, clase = g["subida_mbps"].values >= REFERENCIA_SUBIDA, g["puntaje"].values >= 0.5
+        cierto, clase = g["subida_mbps"].values >= REFERENCIA_SUBIDA, g["puntaje"].values >= g["umbral"].values
+        umbrales = sorted(g["umbral"].unique())
         filas.append({"configuracion": configuracion, "modelo": modelo, "VP": int((cierto & clase).sum()),
                       "FN": int((cierto & ~clase).sum()), "FP": int((~cierto & clase).sum()),
-                      "VN": int((~cierto & ~clase).sum())})
+                      "VN": int((~cierto & ~clase).sum()), "umbral_min": umbrales[0], "umbral_max": umbrales[-1]})
     return pd.DataFrame(filas)
 
 
@@ -387,16 +484,15 @@ def costo(reales: pd.DataFrame) -> pd.DataFrame:
     """Tiempos sobre 4.000 filas sintéticas, con la configuración de referencia."""
     rng = np.random.default_rng(SEMILLA)
     base = simular(calibrar(reales), posiciones_continuas(N_FILAS, rng), rng)
-    pesos = pesos_importancia(base, reales)
     columnas = CONFIGURACIONES[REFERENCIA]
     filas = []
     for modelo in MODELOS:
         hiper = GRILLAS[modelo][min(1, len(GRILLAS[modelo]) - 1)]
         inicio = time.perf_counter()
-        ajustados = entrenar(modelo, columnas, base, pesos, SEMILLA, hiper)
+        ajustados = entrenar(modelo, columnas, base, np.ones(len(base)), SEMILLA, hiper)
         entrenamiento = time.perf_counter() - inicio
         inicio = time.perf_counter()
-        predecir(*ajustados, base, columnas)
+        predecir_modelo(*ajustados, base, columnas)
         filas.append({"modelo": modelo, "entrenamiento_s": entrenamiento,
                       "prediccion_ms_por_1000": 1e6 * (time.perf_counter() - inicio) / len(base),
                       "interpretabilidad": INTERPRETABILIDAD[modelo]})

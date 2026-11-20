@@ -122,11 +122,17 @@ NOTAS = [
     ("Jain en la Sección 3.1",
      "La memoria cita 0,586 y el recálculo sobre los registros da 0,585, como el anteproyecto."),
     ("Ponderación por importancia",
-     "Usa solo las posiciones de la malla, que son un dato de diseño, para no filtrar mediciones "
-     "retenidas. Los pesos se recortan en el percentil 99."),
+     "Usa solo posiciones, nunca tasas, pero incluye la geometría de las mediciones retenidas: es un "
+     "supuesto transductivo. Por eso el régimen principal entrena sin ponderar y la ponderación se "
+     "evalúa como variante. Los pesos se recortan en el percentil 99."),
     ("Validación anidada",
-     "El ciclo interno usa hasta 800 filas sintéticas y elige por error absoluto. Los mismos "
-     "hiperparámetros se usan en regresión y clasificación."),
+     "El ciclo interno usa hasta 800 filas sintéticas, o las mediciones del pliegue agrupadas por "
+     "punto-altura, y elige por error absoluto. Los mismos hiperparámetros se usan en regresión y "
+     "clasificación. El umbral de clasificación se elige en el mismo ciclo, maximizando la exactitud "
+     "balanceada."),
+    ("Estimador",
+     "Todas las métricas, diferencias e intervalos usan la predicción promedio de los sorteos "
+     "sintéticos. La desviación del MAE entre sorteos se informa aparte."),
     ("Latencia",
      "El modelo no predice la latencia en alturas retenidas: depende sobre todo de la contención de "
      "acceso al medio. Por eso el conjunto sintético subestima sus picos."),
@@ -306,10 +312,11 @@ def exportar(reales, sinteticos, sim, carac, retencion, incerteza, distribucione
         ("Sintéticos menos solo mediciones", comparacion["aporte_sinteticos"]),
     ])
     hoja_tablas(libro, "Comparacion_modelos", [
-        ("Métricas en mediciones retenidas, media de repeticiones", comparacion["resumen"]),
-        ("Intervalos al 95 % del promedio de predicciones, remuestreando unidades experimentales",
+        ("Métricas en mediciones retenidas, con la predicción promedio de los sorteos", comparacion["resumen"]),
+        ("Intervalos al 95 % de la predicción promedio, remuestreando grupos punto-altura",
          comparacion["intervalos"]),
         ("Bosque aleatorio menos cada modelo", comparacion["entre_modelos"]),
+        ("Bosque aleatorio menos las referencias sin aprendizaje", comparacion["frente_bases"]),
         ("Hiperparámetros elegidos por el ciclo interno", comparacion["hiperparametros"]),
         ("Costo computacional e interpretabilidad", comparacion["costo"]),
     ])

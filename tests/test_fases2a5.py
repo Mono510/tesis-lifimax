@@ -10,8 +10,11 @@ from src.exportar import exportar
 from src.geometria import construir_base, dentro_de_cobertura
 from src.modelo_fisico import (ALTURA_RETENIDA, HILL, HILL_FICHA, POTENCIA, TASA_MINIMA, ajustar_hill_ficha,
                                ajustar_potencia_log, calibrar, incertidumbre, retencion_altura)
-from src.modelos import (ALTURA, ANILLO, MODELOS, POSICION, REFERENCIA, SIN_COORDENADAS, UNIDAD,
-                         comparar, particiones, remuestreos)
+from sklearn.metrics import average_precision_score
+
+from src.modelos import (ALTURA, ANILLO, BASES, BOSQUE, HILL_DIRECTO, METRICAS, MODELOS, PONDERADOS, POSICION,
+                         PUNTO_ALTURA, REFERENCIA, SIN_COORDENADAS, SINTETICOS, UMBRALES, comparar,
+                         grupos_punto_altura, particiones, precision_promedio, remuestreos)
 from src.rutas import DATASET, SMAX_FICHA
 from src.sintetico import comparar_distribuciones, generar, pesos_importancia
 from src.tablas import num
@@ -125,19 +128,21 @@ def test_ponderacion_acerca_a_la_malla(base, sinteticos):
     assert abs(ponderado - base["subida_mbps"].mean()) < abs(sinteticos["subida_mbps"].mean() - base["subida_mbps"].mean())
 
 
-def test_particiones_respetan_la_unidad(base):
-    for esquema in (UNIDAD, ALTURA, POSICION, ANILLO):
+def test_particiones_respetan_punto_altura(base):
+    """Las dos cargas de un punto y altura comparten iluminancia: nunca quedan separadas."""
+    grupos = grupos_punto_altura(base)
+    for esquema in (PUNTO_ALTURA, ALTURA, POSICION, ANILLO):
         total = np.zeros(len(base), bool)
         for _, fuera in particiones(base, esquema):
             assert not total[fuera].any()
             total |= fuera
-            assert not set(base.loc[fuera, "unidad"]) & set(base.loc[~fuera, "unidad"])
+            assert not set(grupos[fuera]) & set(grupos[~fuera])
         assert total.all()
 
 
 def test_comparacion_de_modelos(comparacion):
     r = comparacion["resumen"]
-    assert set(r["modelo"]) == set(MODELOS)
+    assert set(r["modelo"]) == set(MODELOS) | set(BASES)
     assert {"AUC_PR", "exactitud_balanceada", "MCC", "MAE", "RMSE", "R2"} <= set(r.columns)
     assert r["AUC_PR"].between(0, 1).all()
     i = comparacion["intervalos"]
@@ -145,11 +150,46 @@ def test_comparacion_de_modelos(comparacion):
     assert "usuarios" in set(comparacion["importancia"]["variable"])
 
 
-def test_remuestreo_mantiene_unidades(base):
+def test_remuestreo_mantiene_punto_altura(base):
     idx = remuestreos(base, 5)[0]
-    por_unidad = base.iloc[idx].groupby("unidad").size()
-    tamano = base.groupby("unidad").size()
-    assert (por_unidad % tamano[por_unidad.index] == 0).all()
+    grupos = pd.Series(grupos_punto_altura(base))
+    por_grupo = grupos.iloc[idx].value_counts()
+    tamano = grupos.value_counts()
+    assert (por_grupo % tamano[por_grupo.index] == 0).all()
+
+
+def test_estimador_comun(comparacion):
+    """El resumen y los intervalos parten de la misma predicción promedio."""
+    llave = ["esquema", "regimen", "configuracion", "modelo"]
+    r = comparacion["resumen"].set_index(llave)
+    i = comparacion["intervalos"].set_index(llave).loc[r.index]
+    for metrica in METRICAS:
+        assert np.allclose(r[metrica], i[metrica], equal_nan=True)
+
+
+def test_diferencia_puntual(comparacion):
+    i = comparacion["intervalos"].set_index(["regimen", "configuracion", "modelo"])
+    fila = comparacion["penalizacion"].query("regimen == @SINTETICOS and modelo == @BOSQUE").iloc[0]
+    esperado = i.loc[(SINTETICOS, REFERENCIA, BOSQUE), "MAE"] - i.loc[(SINTETICOS, SIN_COORDENADAS, BOSQUE), "MAE"]
+    assert fila["dif_MAE"] == pytest.approx(esperado)
+
+
+def test_precision_promedio_con_empates():
+    rng = np.random.default_rng(0)
+    for _ in range(200):
+        cierto = rng.random(81) < 0.15
+        if not cierto.any():
+            continue
+        puntaje = np.round(rng.random(81) * 0.5 + cierto * 0.3, 1)
+        assert precision_promedio(cierto, puntaje) == pytest.approx(average_precision_score(cierto, puntaje))
+
+
+def test_umbral_y_ponderacion(comparacion):
+    t = comparacion["predicciones"]
+    aprendidos = t[t["modelo"].isin(MODELOS)]
+    assert aprendidos["umbral"].isin(UMBRALES).all()
+    assert (t.loc[t["modelo"] == HILL_DIRECTO, "umbral"] == 50).all()
+    assert set(t.loc[t["regimen"] == PONDERADOS, "modelo"]) == {BOSQUE}
 
 
 def test_tablas_usan_coma_decimal():

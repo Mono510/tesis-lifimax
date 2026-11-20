@@ -214,7 +214,7 @@ def comparacion_modelos(intervalos: pd.DataFrame):
 
 
 def aprendizaje_por_modelo(base: pd.DataFrame, comparacion: dict):
-    """Una figura por modelo de aprendizaje, en retención de altura y con sintéticos ponderados."""
+    """Una figura por modelo de aprendizaje, en retención de altura y con sintéticos sin ponderar."""
     t = comparacion["predicciones"]
     configuraciones = (SIN_COORDENADAS, REFERENCIA)
     m = (t[(t["esquema"] == ALTURA) & (t["regimen"] == SINTETICOS) & t["configuracion"].isin(configuraciones)]
