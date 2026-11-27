@@ -33,7 +33,7 @@ ESTILO_CONFIG = {SIN_COORDENADAS: (TINTA, "-"), REFERENCIA: ("#9a9993", "--")}
 
 def estilo():
     plt.rcParams.update({
-        "font.size": 10, "axes.edgecolor": TINTA_SUAVE, "axes.labelcolor": TINTA_SUAVE,
+        "font.size": 11.5, "legend.fontsize": 10, "pdf.fonttype": 42, "axes.edgecolor": TINTA_SUAVE, "axes.labelcolor": TINTA_SUAVE,
         "xtick.color": TINTA_SUAVE, "ytick.color": TINTA_SUAVE, "axes.spines.top": False,
         "axes.spines.right": False, "axes.grid": True, "grid.color": REJILLA,
         "grid.linewidth": 0.6, "axes.axisbelow": True, "legend.frameon": False,
@@ -46,7 +46,7 @@ def decimal_con_coma(eje):
 
 def guardar(figura, nombre: str):
     FIGURES.mkdir(parents=True, exist_ok=True)
-    figura.savefig(FIGURES / f"{nombre}.pdf", bbox_inches="tight")
+    figura.savefig(FIGURES / f"{nombre}.pdf", bbox_inches="tight", metadata={"CreationDate": None})
     figura.savefig(FIGURES / f"{nombre}.png", dpi=200, bbox_inches="tight")
     plt.close(figura)
 
@@ -75,15 +75,15 @@ def puntos(eje, x, y, altura: int, usuarios, bajo: float, alto: float):
     color = SERIES[altura]
     for carga in (1, 2):
         dentro = (usuarios == carga) & (y >= bajo) & (y <= alto)
-        eje.scatter(x[dentro], y[dentro], s=22, marker=MARCA_ALTURA[altura], linewidth=0.9,
+        eje.scatter(x[dentro], y[dentro], s=28, marker=MARCA_ALTURA[altura], linewidth=1.0,
                     facecolor=color if carga == 1 else "white", edgecolor=color, zorder=3)
     arriba, abajo = y > alto, y < bajo
-    eje.scatter(x[arriba], np.full(arriba.sum(), alto), s=34, marker="^", color=color, zorder=4)
-    eje.scatter(x[abajo], np.full(abajo.sum(), bajo), s=34, marker="v", color=color, zorder=4)
+    eje.scatter(x[arriba], np.full(arriba.sum(), alto), s=40, marker="^", color=color, zorder=4, clip_on=False)
+    eje.scatter(x[abajo], np.full(abajo.sum(), bajo), s=40, marker="v", color=color, zorder=4, clip_on=False)
 
 
-def leyenda_marcas(eje, fontsize=7.5, loc="upper left"):
-    """Leyenda de alturas, carga y valores fuera de escala."""
+def leyenda_marcas(figura, ncol: int = 4):
+    """Leyenda de alturas, carga y valores fuera de escala, bajo los paneles para no tapar datos."""
     from matplotlib.lines import Line2D
     manejadores = [Line2D([], [], ls="--", color=TINTA_SUAVE, label="Predicción perfecta")]
     manejadores += [Line2D([], [], ls="", marker=MARCA_ALTURA[h], color=SERIES[h], label=f"Retenida: {h} cm")
@@ -92,25 +92,26 @@ def leyenda_marcas(eje, fontsize=7.5, loc="upper left"):
                     Line2D([], [], ls="", marker="o", markerfacecolor="white", color=TINTA_SUAVE,
                            label="2 usuarios"),
                     Line2D([], [], ls="", marker="^", color=TINTA_SUAVE, label="Fuera de escala")]
-    eje.legend(handles=manejadores, loc=loc, fontsize=fontsize)
+    figura.legend(handles=manejadores, loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=ncol)
 
 
 def predicho_vs_medido(p: pd.DataFrame):
     """Resumen de las tres formas para la subida."""
     t = p[p["variable"] == "subida_mbps"]
-    figura, ejes = plt.subplots(1, 3, figsize=(7.4, 2.9), sharex=True, sharey=True)
+    figura, ejes = plt.subplots(1, 3, figsize=(6.6, 3.0), sharex=True, sharey=True)
     limite = 160
     for eje, forma in zip(ejes, (POTENCIA, HILL_FICHA, HILL)):
         eje.plot([0, limite], [0, limite], color=TINTA_SUAVE, lw=1, ls="--", label="Predicción perfecta")
         for altura, g in t.groupby("altura"):
             puntos(eje, g["medido"], g[forma], altura, g["usuarios"], 0, limite)
         r2 = metricas(t["medido"], t[forma])["R2"]
-        eje.set_title(f"{forma[0].upper()}{forma[1:]}\nR² = {r2:.2f}".replace(".", ","), fontsize=9.5, color=TINTA, loc="left")
+        eje.set_title(f"{forma[0].upper()}{forma[1:]}\nR² = {r2:.2f}".replace(".", ","), fontsize=11, color=TINTA, loc="left")
         eje.set_xlim(0, 80)
         eje.set_ylim(0, limite)
         eje.set_xlabel("Subida medida (Mbit/s)")
     ejes[0].set_ylabel("Subida predicha (Mbit/s)")
-    leyenda_marcas(ejes[2], fontsize=7)
+    figura.tight_layout()
+    leyenda_marcas(figura)
     guardar(figura, "predicho_vs_medido")
 
 
@@ -120,7 +121,7 @@ def dispersion(eje, t: pd.DataFrame, columna: str, limite: float, nombre: str, u
     for altura, g in t.groupby("altura"):
         puntos(eje, g["medido"], g[columna], altura, g["usuarios"], 0, limite)
     r2 = metricas(t["medido"], t[columna])["R2"]
-    eje.set_title(f"{nombre}\nR² = {r2:.2f}".replace(".", ","), fontsize=9.5, color=TINTA, loc="left")
+    eje.set_title(f"{nombre}\nR² = {r2:.2f}".replace(".", ","), fontsize=11, color=TINTA, loc="left")
     eje.set_xlim(0, limite)
     eje.set_ylim(0, limite)
     eje.set_xlabel(f"{nombre} medida ({unidad})")
@@ -134,7 +135,7 @@ def error_radial(eje, t: pd.DataFrame, columna: str, unidad: str, tope: float):
         puntos(eje, g["radial"], g["medido"] - g[columna], altura, g["usuarios"], -tope, tope)
     eje.set_ylim(-tope * 1.1, tope * 1.1)
     eje.set_xticks([0, 75, 106])
-    eje.set_title("Error según la posición", fontsize=9.5, color=TINTA, loc="left")
+    eje.set_title("Error según la posición", fontsize=11, color=TINTA, loc="left")
     eje.set_xlabel("Distancia radial (cm)")
     eje.set_ylabel(f"Medido − predicho ({unidad})")
     decimal_con_coma(eje.yaxis)
@@ -143,21 +144,21 @@ def error_radial(eje, t: pd.DataFrame, columna: str, unidad: str, tope: float):
 def por_modelo(p: pd.DataFrame):
     """Una figura por forma de la tasa: subida, bajada y el error de la subida según el radio."""
     for forma, archivo in ARCHIVO_MODELO.items():
-        figura, ejes = plt.subplots(1, 3, figsize=(7.6, 2.7))
+        figura, ejes = plt.subplots(1, 3, figsize=(6.8, 2.9))
         for eje, (variable, nombre) in zip(ejes, TASAS):
             dispersion(eje, p[p["variable"] == variable], forma, 160, nombre, "Mbit/s")
         error_radial(ejes[2], p[p["variable"] == "subida_mbps"], forma, "Mbit/s", 80)
-        leyenda_marcas(ejes[0], fontsize=6.5)
         figura.tight_layout()
+        leyenda_marcas(figura)
         guardar(figura, archivo)
     for variable, nombre, unidad, archivo in EMPIRICOS:
         t = p[p["variable"] == variable]
         limite = float(np.ceil(1.05 * max(t["medido"].max(), t[EMPIRICO].max()) / 10) * 10)
-        figura, ejes = plt.subplots(1, 2, figsize=(5.6, 2.7))
+        figura, ejes = plt.subplots(1, 2, figsize=(5.4, 2.8))
         dispersion(ejes[0], t, EMPIRICO, limite, nombre, unidad)
         error_radial(ejes[1], t, EMPIRICO, unidad, float(np.abs(t["medido"] - t[EMPIRICO]).max()))
-        leyenda_marcas(ejes[0], fontsize=6.5)
         figura.tight_layout()
+        leyenda_marcas(figura, ncol=3)
         guardar(figura, archivo)
 
 
@@ -170,7 +171,7 @@ def acumulada(x, pesos=None) -> tuple:
 def distribuciones(base: pd.DataFrame, sinteticos: pd.DataFrame, sim: dict):
     malla = simular(sim, posiciones_malla(base, 50), np.random.default_rng(SEMILLA + 1))
     pesos = pesos_importancia(sinteticos, base)
-    figura, eje = plt.subplots(figsize=(7, 3))
+    figura, eje = plt.subplots(figsize=(6.4, 3.0))
     curvas = (("Medido (81 registros)", base["subida_mbps"].values, None, TINTA, 2.2, "-"),
               ("Sintético ponderado por importancia", sinteticos["subida_mbps"].values, pesos, "#2a78d6", 1.6, "-"),
               ("Sintético remuestreado en la malla", malla["subida_mbps"].values, None, "#1baf7a", 1.4, "--"),
@@ -179,13 +180,13 @@ def distribuciones(base: pd.DataFrame, sinteticos: pd.DataFrame, sim: dict):
         xs, ys = acumulada(x, w)
         eje.step(xs, ys, where="post", color=color, lw=ancho, ls=linea, label=nombre)
     eje.axvline(REFERENCIA_SUBIDA, color=TINTA_SUAVE, lw=1, ls="--")
-    eje.text(REFERENCIA_SUBIDA + 1, 0.05, "Referencia: 50 Mbit/s", fontsize=8, color=TINTA_SUAVE)
+    eje.text(REFERENCIA_SUBIDA + 1, 0.05, "Referencia: 50 Mbit/s", fontsize=9.5, color=TINTA_SUAVE)
     eje.set_xlabel("Subida (Mbit/s)")
     eje.set_ylabel("Proporción acumulada")
     eje.set_xlim(0, 75)
     eje.set_ylim(0, 1.02)
     decimal_con_coma(eje.yaxis)
-    eje.legend(loc="upper left", fontsize=8)
+    eje.legend(loc="upper left", fontsize=9.5)
     guardar(figura, "distribuciones")
 
 
@@ -194,7 +195,7 @@ def distribuciones_variables(base: pd.DataFrame, sinteticos: pd.DataFrame):
     pesos = pesos_importancia(sinteticos, base)
     variables = (("subida_mbps", "Subida (Mbit/s)"), ("bajada_mbps", "Bajada (Mbit/s)"),
                  ("lux", "Iluminancia (lx)"), ("latencia_ms", "Latencia (ms)"))
-    figura, ejes = plt.subplots(2, 2, figsize=(7, 4.8), sharey=True)
+    figura, ejes = plt.subplots(2, 2, figsize=(6.4, 4.8), sharey=True)
     for eje, (variable, nombre) in zip(ejes.flat, variables):
         curvas = (("Medido (81 registros)", base[variable].values, None, TINTA, 2, "-"),
                   ("Sintético ponderado", sinteticos[variable].values, pesos, "#2a78d6", 1.5, "-"),
@@ -208,7 +209,7 @@ def distribuciones_variables(base: pd.DataFrame, sinteticos: pd.DataFrame):
         decimal_con_coma(eje.yaxis)
     for eje in ejes[:, 0]:
         eje.set_ylabel("Proporción acumulada")
-    ejes[0, 0].legend(loc="lower right", fontsize=7)
+    ejes[0, 0].legend(loc="lower right", fontsize=9.5)
     figura.tight_layout()
     guardar(figura, "distribuciones_variables")
 
@@ -217,7 +218,7 @@ def comparacion_modelos(intervalos: pd.DataFrame):
     """MAE y AUC-PR en dos paneles con su propio eje, con intervalos al 95 %."""
     t = intervalos[(intervalos["esquema"] == ALTURA) & (intervalos["regimen"] == SINTETICOS)]
     configuraciones = [SIN_COORDENADAS, REFERENCIA]
-    figura, ejes = plt.subplots(1, 2, figsize=(7, 2.5), sharey=True)
+    figura, ejes = plt.subplots(1, 2, figsize=(6.4, 2.6), sharey=True)
     for eje, (metrica, titulo) in zip(ejes, (("MAE", "Error absoluto medio (Mbit/s)"), ("AUC_PR", "AUC-PR"))):
         for k, modelo in enumerate(MODELOS):
             for i, configuracion in enumerate(configuraciones):
@@ -225,7 +226,7 @@ def comparacion_modelos(intervalos: pd.DataFrame):
                 y = i + (k - 1) * 0.22
                 eje.plot([f[f"{metrica}_bajo"], f[f"{metrica}_alto"]], [y, y], color=COLOR_MODELO[modelo],
                          lw=1.6, solid_capstyle="round")
-                eje.scatter(f[metrica], y, s=30, marker=MARCA_MODELO[modelo], color=COLOR_MODELO[modelo],
+                eje.scatter(f[metrica], y, s=48, marker=MARCA_MODELO[modelo], color=COLOR_MODELO[modelo],
                             edgecolor="white", linewidth=0.6, zorder=3,
                             label=modelo.capitalize() if i == 0 else None)
         eje.set_title(titulo, fontsize=9, color=TINTA, loc="left")
@@ -235,7 +236,7 @@ def comparacion_modelos(intervalos: pd.DataFrame):
     ejes[0].set_yticklabels([c.capitalize() for c in configuraciones])
     ejes[0].invert_yaxis()
     manejadores, etiquetas = ejes[0].get_legend_handles_labels()
-    figura.legend(manejadores, etiquetas, loc="upper center", ncol=3, fontsize=8, bbox_to_anchor=(0.5, 1.1))
+    figura.legend(manejadores, etiquetas, loc="upper center", ncol=3, fontsize=9.5, bbox_to_anchor=(0.5, 1.1))
     guardar(figura, "comparacion_modelos")
 
 
@@ -250,14 +251,14 @@ def aprendizaje_por_modelo(base: pd.DataFrame, comparacion: dict):
     importancia = comparacion["importancia"]
     variables = CONFIGURACIONES[REFERENCIA]
     for modelo, archivo in ARCHIVO_APRENDIZAJE.items():
-        figura, ejes = plt.subplots(2, 2, figsize=(7.2, 6.2))
+        figura, ejes = plt.subplots(2, 2, figsize=(6.4, 6.2))
         for eje, configuracion in zip(ejes[0], configuraciones):
             g = m[(m["modelo"] == modelo) & (m["configuracion"] == configuracion)]
             dispersion(eje, g, "pred", 100, "Subida", "Mbit/s")
             r2 = metricas(g["medido"], g["pred"])["R2"]
-            eje.set_title(f"{configuracion.capitalize()}\nR² = {r2:.2f}".replace(".", ","), fontsize=9.5,
+            eje.set_title(f"{configuracion.capitalize()}\nR² = {r2:.2f}".replace(".", ","), fontsize=11,
                           color=TINTA, loc="left")
-        leyenda_marcas(ejes[0, 0], fontsize=6.5)
+
 
         eje = ejes[1, 0]
         for configuracion in configuraciones:
@@ -270,12 +271,12 @@ def aprendizaje_por_modelo(base: pd.DataFrame, comparacion: dict):
         eje.axhline(prevalencia, color=TINTA_SUAVE, lw=0.8, ls=":", label="Sin información")
         eje.set_xlim(0, 1.02)
         eje.set_ylim(0, 1.05)
-        eje.set_title("Clasificación respecto de 50 Mbit/s", fontsize=9.5, color=TINTA, loc="left")
+        eje.set_title("Clasificación respecto de 50 Mbit/s", fontsize=11, color=TINTA, loc="left")
         eje.set_xlabel("Exhaustividad")
         eje.set_ylabel("Precisión")
         decimal_con_coma(eje.xaxis)
         decimal_con_coma(eje.yaxis)
-        eje.legend(loc="lower left", fontsize=7.5)
+        eje.legend(loc="lower left", fontsize=9.5)
 
         eje = ejes[1, 1]
         y = np.arange(len(variables))
@@ -286,14 +287,15 @@ def aprendizaje_por_modelo(base: pd.DataFrame, comparacion: dict):
                      label=configuracion.capitalize())
         eje.axvline(0, color=TINTA_SUAVE, lw=0.8)
         eje.set_yticks(y)
-        eje.set_yticklabels([NOMBRE_VARIABLE[v] for v in variables], fontsize=7.5)
+        eje.set_yticklabels([NOMBRE_VARIABLE[v] for v in variables], fontsize=9.5)
         eje.invert_yaxis()
         eje.grid(axis="y", visible=False)
-        eje.set_title("Importancia por permutación", fontsize=9.5, color=TINTA, loc="left")
+        eje.set_title("Importancia por permutación", fontsize=11, color=TINTA, loc="left")
         eje.set_xlabel("Aumento del MAE (Mbit/s)")
         decimal_con_coma(eje.xaxis)
-        eje.legend(loc="lower right", fontsize=7.5)
+        eje.legend(loc="lower right", fontsize=9.5)
         figura.tight_layout()
+        leyenda_marcas(figura)
         guardar(figura, archivo)
 
 
@@ -310,14 +312,14 @@ def mapas_cobertura(base: pd.DataFrame, m: dict):
     from matplotlib.patches import Patch
     escala = LinearSegmentedColormap.from_list("subida", ["#f4f8fd", "#2a78d6", "#0b2f5e"])
     tope = float(np.ceil(m["campos"]["pred"].max() / 10) * 10)
-    figura, ejes = plt.subplots(2, 3, figsize=(7.4, 5.4), sharex=True, sharey=True)
+    figura, ejes = plt.subplots(2, 3, figsize=(6.6, 5.4), sharex=True, sharey=True)
     medido = base.groupby(["altura_cm", "usuarios", "x_cm", "y_cm"], as_index=False)["subida_mbps"].mean()
     for fila, usuarios in enumerate((1, 2)):
         for col, altura in enumerate(ALTURAS):
             eje = ejes[fila, col]
             g = m["campos"][(m["campos"]["altura_cm"] == altura) & (m["campos"]["usuarios"] == usuarios)]
             x, y, z = fondo_mapa(eje, g, "pred")
-            imagen = eje.pcolormesh(x, y, z, cmap=escala, vmin=0, vmax=tope, shading="nearest")
+            imagen = eje.pcolormesh(x, y, z, cmap=escala, vmin=0, vmax=tope, shading="nearest", rasterized=True)
             _, _, bajo = fondo_mapa(eje, g, "bajo")
             _, _, alto = fondo_mapa(eje, g, "alto")
             duda = ((bajo < REFERENCIA_SUBIDA) & (alto >= REFERENCIA_SUBIDA)).astype(float)
@@ -335,7 +337,7 @@ def mapas_cobertura(base: pd.DataFrame, m: dict):
             eje.set_xticks([0, 75, 150])
             eje.set_yticks([0, 75, 150])
             eje.grid(False)
-            eje.set_title(f"{altura} cm, {usuarios} usuario{'s' if usuarios == 2 else ''}", fontsize=9.5,
+            eje.set_title(f"{altura} cm, {usuarios} usuario{'s' if usuarios == 2 else ''}", fontsize=11,
                           color=TINTA, loc="left")
     for eje in ejes[1]:
         eje.set_xlabel("x (cm)")
@@ -345,18 +347,18 @@ def mapas_cobertura(base: pd.DataFrame, m: dict):
     barra.set_label("Subida predicha (Mbit/s)")
     manejadores = [Line2D([], [], color=TINTA, lw=1.6, label="Contorno de 50 Mbit/s"),
                    Patch(facecolor="white", edgecolor=TINTA_SUAVE, hatch="////", label="El IC 95 % cruza 50"),
-                   Line2D([], [], ls="", marker="o", color=TINTA, label="Medido ≥ 50"),
-                   Line2D([], [], ls="", marker="o", markerfacecolor="white", color=TINTA, label="Medido < 50"),
+                   Line2D([], [], ls="", marker="o", color=TINTA, label="Medido ≥ 50 Mbit/s"),
+                   Line2D([], [], ls="", marker="o", markerfacecolor="white", color=TINTA, label="Medido < 50 Mbit/s"),
                    Line2D([], [], ls="", marker="o", markerfacecolor="none", color="#eb6834", markersize=10,
                           label="AP sobre E")]
-    figura.legend(handles=manejadores, loc="lower center", ncol=3, fontsize=8, bbox_to_anchor=(0.45, -0.06))
+    figura.legend(handles=manejadores, loc="lower center", ncol=3, fontsize=9.5, bbox_to_anchor=(0.45, -0.06))
     guardar(figura, "mapas_cobertura")
 
 
 def fraccion_area(m: dict):
     """Fracción del cuadrado medido sobre cada umbral, según la altura y la carga."""
     c = m["area_continua"]
-    figura, ejes = plt.subplots(1, 2, figsize=(7.2, 2.8), sharey=True)
+    figura, ejes = plt.subplots(1, 2, figsize=(6.4, 2.9), sharey=True)
     estilos = {40.0: ("#9a9993", "--"), REFERENCIA_SUBIDA: (TINTA, "-"), 60.0: ("#9a9993", ":")}
     for eje, usuarios in zip(ejes, (1, 2)):
         for umbral, (color, linea) in estilos.items():
@@ -366,19 +368,19 @@ def fraccion_area(m: dict):
                                  alpha=0.18, linewidth=0, label="IC 95 % para 50 Mbit/s")
             eje.plot(g["altura_cm"], 100 * g["fraccion"], color=color, ls=linea, lw=1.8,
                      label=f"Sobre {umbral:.0f} Mbit/s")
-        eje.set_title(f"{usuarios} usuario{'s' if usuarios == 2 else ''}", fontsize=9.5, color=TINTA, loc="left")
+        eje.set_title(f"{usuarios} usuario{'s' if usuarios == 2 else ''}", fontsize=11, color=TINTA, loc="left")
         eje.set_xlabel("Altura del receptor (cm)")
         eje.set_xticks([0, 72, 145])
         eje.set_ylim(0, 100)
     ejes[0].set_ylabel("Área del cuadrado (%)")
-    ejes[1].legend(loc="upper left", fontsize=7.5)
+    ejes[1].legend(loc="upper left", fontsize=9.5)
     figura.tight_layout()
     guardar(figura, "fraccion_area")
 
 
 def cdf_area(base: pd.DataFrame, m: dict):
     """Distribución de la subida predicha sobre el área, frente a las filas medidas."""
-    figura, ejes = plt.subplots(1, 2, figsize=(7.2, 2.8), sharey=True)
+    figura, ejes = plt.subplots(1, 2, figsize=(6.4, 2.9), sharey=True)
     lineas = {0: "-", 72: "--", 145: ":"}
     for eje, usuarios in zip(ejes, (1, 2)):
         for altura in ALTURAS:
@@ -389,12 +391,12 @@ def cdf_area(base: pd.DataFrame, m: dict):
         xs, ys = acumulada(medidas)
         eje.step(xs, ys, where="post", color=TINTA, lw=1.4, label="Filas medidas")
         eje.axvline(REFERENCIA_SUBIDA, color=TINTA_SUAVE, lw=1, ls="--")
-        eje.set_title(f"{usuarios} usuario{'s' if usuarios == 2 else ''}", fontsize=9.5, color=TINTA, loc="left")
+        eje.set_title(f"{usuarios} usuario{'s' if usuarios == 2 else ''}", fontsize=11, color=TINTA, loc="left")
         eje.set_xlabel("Subida (Mbit/s)")
         eje.set_xlim(0, 85)
         decimal_con_coma(eje.yaxis)
     ejes[0].set_ylabel("Proporción acumulada")
-    ejes[0].legend(loc="lower right", fontsize=7.5)
+    ejes[0].legend(loc="lower right", fontsize=9.5)
     figura.tight_layout()
     guardar(figura, "cdf_area")
 

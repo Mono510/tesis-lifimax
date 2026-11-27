@@ -188,7 +188,9 @@ def test_umbral_y_ponderacion(comparacion):
     t = comparacion["predicciones"]
     aprendidos = t[t["modelo"].isin(MODELOS)]
     assert aprendidos["umbral"].isin(UMBRALES).all()
-    assert (t.loc[t["modelo"] == HILL_DIRECTO, "umbral"] == 50).all()
+    # El corte de Hill directo se elige en el entrenamiento sobre su tasa predicha.
+    hill = t.loc[t["modelo"] == HILL_DIRECTO, "umbral"]
+    assert hill.between(5, 80).all() and (hill * 2 == (hill * 2).round()).all()
     assert set(t.loc[t["regimen"] == PONDERADOS, "modelo"]) == {BOSQUE}
 
 

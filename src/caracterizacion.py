@@ -102,11 +102,12 @@ def equidad(df: pd.DataFrame) -> pd.DataFrame:
             t = df[(df["usuarios"] == usuarios) & (df["altura_cm"] == altura)]
             for variable in ("subida_mbps", "bajada_mbps"):
                 publicado = PUBLICADO_JAIN[variable].get(altura) if usuarios == 2 else None
-                entre_pc = np.nan
+                entre_pc = minimo_pc = np.nan
                 if usuarios == 2:
-                    entre_pc = t.groupby("punto")[variable].apply(jain).mean()
+                    por_punto = t.groupby("punto")[variable].apply(jain)
+                    entre_pc, minimo_pc = por_punto.mean(), por_punto.min()
                 filas.append({"usuarios": usuarios, "altura_cm": altura, "variable": variable,
-                              "jain_malla": jain(t[variable]), "jain_entre_pc_medio": entre_pc,
+                              "jain_malla": jain(t[variable]), "jain_entre_pc_medio": entre_pc, "jain_entre_pc_minimo": minimo_pc,
                               "publicado": publicado})
     return pd.DataFrame(filas)
 

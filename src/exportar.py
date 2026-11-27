@@ -93,7 +93,7 @@ MODELOS = [
     ("Configuración sin coordenadas", "Conjunto de entradas",
      "Estimar sin conocer la posición del receptor.",
      "Es la pregunta de investigación: usa iluminancia, latencia y carga. Comparada con la "
-     "referencia, cuantifica la penalización de prescindir de las coordenadas.",
+     "configuración con geometría, cuantifica la penalización de prescindir de las coordenadas.",
      "La latencia depende de la contención de acceso, no solo del canal.",
      "Comparada, Fase 5"),
 ]
@@ -324,7 +324,8 @@ def exportar(reales, sinteticos, sim, carac, retencion, incerteza, distribucione
         ("Intervalos al 95 % de la predicción promedio, remuestreando grupos punto-altura",
          comparacion["intervalos"]),
         ("Bosque aleatorio menos cada modelo", comparacion["entre_modelos"]),
-        ("Bosque aleatorio menos las referencias sin aprendizaje", comparacion["frente_bases"]),
+        ("Bosque aleatorio menos los predictores sin aprendizaje", comparacion["frente_bases"]),
+        ("Perceptrón menos línea base", comparacion["perceptron_base"]),
         ("Hiperparámetros elegidos por el ciclo interno", comparacion["hiperparametros"]),
         ("Costo computacional e interpretabilidad", comparacion["costo"]),
     ])

@@ -91,9 +91,10 @@ def tabla_equidad(e: pd.DataFrame) -> str:
         s = dos[(dos["altura_cm"] == altura) & (dos["variable"] == "subida_mbps")].iloc[0]
         b = dos[(dos["altura_cm"] == altura) & (dos["variable"] == "bajada_mbps")].iloc[0]
         filas.append([f"{altura} cm", num(s["jain_malla"], 3), num(s["jain_entre_pc_medio"], 3),
-                      num(b["jain_malla"], 3), num(b["jain_entre_pc_medio"], 3)])
-    return tabular("lcccc", ["Altura", "Subida, malla", "Subida, entre PC", "Bajada, malla",
-                             "Bajada, entre PC"], filas)
+                      num(s["jain_entre_pc_minimo"], 3), num(b["jain_malla"], 3),
+                      num(b["jain_entre_pc_medio"], 3), num(b["jain_entre_pc_minimo"], 3)])
+    return tabular("lcccccc", ["Altura", "Subida, malla", "Subida, equipos (media)", "Subida, equipos (mín.)",
+                               "Bajada, malla", "Bajada, equipos (media)", "Bajada, equipos (mín.)"], filas)
 
 
 def tabla_cobertura(c: pd.DataFrame) -> str:
@@ -188,7 +189,7 @@ def tabla_variables(v: pd.DataFrame) -> str:
 
 def tabla_distribuciones(d: pd.DataFrame) -> str:
     nombres = ["Medido", "Sintético, volumen continuo", "Sintético, ponderado", "Sintético, malla"]
-    filas = [[n, f"{round(r.filas_efectivas):,}".replace(",", "."), num(r.subida_media, 1), num(r.subida_p95, 1), num(r.pct_sobre_50, 1),
+    filas = [[n, str(round(r.filas_efectivas)), num(r.subida_media, 1), num(r.subida_p95, 1), num(r.pct_sobre_50, 1),
               num(r.pct_sobre_50_1u, 1), num(r.pct_sobre_50_2u, 1), num(r.bajada_media, 1),
               num(r.latencia_media, 1), num(r.latencia_p95, 1)]
              for n, r in zip(nombres, d.itertuples())]
@@ -228,7 +229,7 @@ def tabla_generalizacion(resumen) -> str:
                 fila += [num(s["MAE"], 1), num(s["R2"]), num(s["AUC_PR"]), num(s["MCC"])]
             filas.append(fila)
     return tabular("llcccccccc", ["Partición", "Entrenamiento", "MAE s/c", "R² s/c", "AUC-PR s/c", "MCC s/c",
-                                  "MAE ref.", "R² ref.", "AUC-PR ref.", "MCC ref."], filas)
+                                  "MAE geom.", "R² geom.", "AUC-PR geom.", "MCC geom."], filas)
 
 
 def tabla_entradas(resumen) -> str:
@@ -296,8 +297,15 @@ def tabla_bases(ic: pd.DataFrame) -> str:
 
 
 def tabla_frente_bases(t: pd.DataFrame) -> str:
-    return tabular("lcccccc", ["Partición, configuración y referencia"] + ENCABEZADO_DIF, filas_diferencia(
+    return tabular("lcccccc", ["Partición, configuración y predictor"] + ENCABEZADO_DIF, filas_diferencia(
         por_esquema(t), lambda r: f"{NOMBRE_ESQUEMA[r['esquema']]}, {r['configuracion']}, frente a {r['frente_a']}"))
+
+
+def tabla_perceptron_base(t: pd.DataFrame) -> str:
+    """Perceptrón menos línea base, entrenando con sintéticos, para la hipótesis H4."""
+    s = por_esquema(t[t["regimen"] == SINTETICOS])
+    return tabular("lcccccc", ["Partición y configuración"] + ENCABEZADO_DIF, filas_diferencia(
+        s, lambda r: f"{NOMBRE_ESQUEMA[r['esquema']]}, {r['configuracion']}"))
 
 
 def tabla_particiones_modelo(resumen: pd.DataFrame, modelo: str) -> str:
@@ -323,7 +331,7 @@ def tabla_confusion_modelo(c: pd.DataFrame, modelo: str) -> str:
         return num(f["umbral_min"]) if f["umbral_min"] == f["umbral_max"] else             f"{num(f['umbral_min'])} a {num(f['umbral_max'])}"
 
     filas.append(["Umbral elegido en el ciclo interno", *[umbral(cf) for cf in (SIN_COORDENADAS, REFERENCIA)]])
-    return tabular("lcc", ["Registro medido y predicción", "Sin coordenadas", "Referencia"], filas)
+    return tabular("lcc", ["Registro medido y predicción", "Sin coordenadas", "Con geometría"], filas)
 
 
 def tabla_importancia(t: pd.DataFrame) -> str:
@@ -342,7 +350,7 @@ def tabla_desglose(d: pd.DataFrame) -> str:
         filas.append([etiqueta, str(c.loc[REFERENCIA, "registros"]), str(c.loc[REFERENCIA, "sobre_50"]),
                       num(c.loc[REFERENCIA, "MAE"], 1), num(c.loc[REFERENCIA, "R2"]),
                       num(c.loc[SIN_COORDENADAS, "MAE"], 1), num(c.loc[SIN_COORDENADAS, "R2"])])
-    return tabular("lcccccc", ["Corte", "Registros", "Sobre 50", "MAE referencia", "R² referencia",
+    return tabular("lcccccc", ["Corte", "Registros", "Sobre 50", "MAE con geometría", "R² con geometría",
                                "MAE sin coord.", "R² sin coord."], filas)
 
 
@@ -399,6 +407,7 @@ def generar_tablas(carac: dict, retencion, incerteza: dict, distribuciones, comp
     escribir("ponderacion", tabla_ponderacion(comparacion["ponderacion"]))
     escribir("bases", tabla_bases(comparacion["intervalos"]))
     escribir("frente_bases", tabla_frente_bases(comparacion["frente_bases"]))
+    escribir("perceptron_base", tabla_perceptron_base(comparacion["perceptron_base"]))
     escribir("importancia", tabla_importancia(comparacion["importancia"]))
     for modelo, archivo in ARCHIVO_APRENDIZAJE.items():
         escribir(f"{archivo}_particiones", tabla_particiones_modelo(comparacion["resumen"], modelo))

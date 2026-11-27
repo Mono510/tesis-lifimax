@@ -14,7 +14,33 @@ python -m pytest
 ```
 
 `run_all.py` regenera todo `data/processed`, `results`, `memoria/tablas` y
-`memoria/figuras` a partir de `data/raw`, que no se modifica nunca.
+`memoria/figuras` a partir de `data/raw`, que no se modifica nunca. Requiere
+Python 3.12 y las versiones fijadas en `requirements.txt`, y tarda unos
+10 minutos en un portátil de 8 núcleos. Las pruebas tardan unos 3 minutos y
+reescriben `data/processed` con los mismos valores.
+
+## Determinismo
+
+La semilla es 2026 (`src/rutas.py`). Con las versiones fijadas, cada ejecución
+produce las mismas tablas, figuras y datos, salvo `memoria/tablas/costo.tex`,
+que mide tiempos de cómputo. Los PDF de las figuras se guardan sin fecha de
+creación, de modo que tampoco cambian entre ejecuciones.
+
+## Sincronizar con la memoria
+
+El texto vive en el repositorio de Overleaf (`Mono510/tesis-overleaf`). Después
+de `run_all.py`, copiar `memoria/tablas/*.tex` a `tablas/` y
+`memoria/figuras/*.pdf` a `figuras/` de ese repositorio, y compilar.
+
+## Otros archivos
+
+- `memoria/auditoria_protocolo.md`: auditoría del protocolo de validación que
+  pidió el profesor guía, con los cambios aplicados.
+- `results/verificacion_*`: contraste de los 81 registros con las matrices de la
+  campaña y de 18 de ellos con sus capturas.
+- `data/raw/capturas`: capturas originales. En la carpeta de ping a 0 cm hay dos
+  archivos con el nombre «inferior derecha» y ninguno «inferior izquierda»; es un
+  error de nombre que no afecta al análisis.
 
 ## Estructura
 

@@ -45,7 +45,7 @@ MODELO_SELECCIONADO = BOSQUE
 HILL_DIRECTO, MEDIANA = "Hill directo", "mediana"
 BASES = (HILL_DIRECTO, MEDIANA)
 GEOMETRIA = ["radial_cm", "altura_cm", "d_cm", "phi_grados"]
-SIN_COORDENADAS, REFERENCIA, SIN_ENTRADAS = "sin coordenadas", "referencia", "sin entradas"
+SIN_COORDENADAS, REFERENCIA, SIN_ENTRADAS = "sin coordenadas", "con geometría", "sin entradas"
 CONFIGURACIONES = {
     "solo iluminancia": ["lux"],
     "solo latencia": ["latencia_ms"],
@@ -187,6 +187,21 @@ def elegir_umbral(modelo: str, columnas, base: pd.DataFrame, pesos, semilla: int
     return float(candidatos[np.argmin(np.abs(candidatos - 0.5))])
 
 
+def umbral_tasa(pred: np.ndarray, medido: np.ndarray) -> float:
+    """Corte sobre la tasa predicha que maximiza la exactitud balanceada en el entrenamiento.
+
+    Se usa para Hill, que no entrega una probabilidad. Ante empates se elige el más cercano
+    a la referencia.
+    """
+    cierto = medido >= REFERENCIA_SUBIDA
+    if cierto.min() == cierto.max():
+        return float(REFERENCIA_SUBIDA)
+    cortes = np.arange(5.0, 80.01, 0.5)
+    exactitud = np.array([balanced_accuracy_score(cierto, pred >= c) for c in cortes])
+    candidatos = cortes[exactitud >= exactitud.max() - 1e-9]
+    return float(candidatos[np.argmin(np.abs(candidatos - REFERENCIA_SUBIDA))])
+
+
 def particiones(reales: pd.DataFrame, esquema: str) -> list:
     if esquema == PUNTO_ALTURA:
         clase = reales["subida_mbps"].values >= REFERENCIA_SUBIDA
@@ -226,7 +241,10 @@ def evaluar_pliegue(reales, esquema, pliegue, fuera, repeticiones, configuracion
     # Referencias sin aprendizaje. Hill conoce la posición; la mediana no usa entradas.
     sim = calibrar(tr)
     hill_pred = predecir(hill, sim["subida"], te)
-    registrar(MEDICIONES, REFERENCIA, HILL_DIRECTO, 0, hill_pred, hill_pred, REFERENCIA_SUBIDA)
+    # Como los aprendidos, Hill elige su corte con el entrenamiento, no con la prueba.
+    umbral_hill = umbral_tasa(predecir(hill, sim["subida"], tr), tr["subida_mbps"].values)
+    registrar(MEDICIONES, REFERENCIA, HILL_DIRECTO, 0, hill_pred, hill_pred, umbral_hill)
+    elegidos.append({"regimen": MEDICIONES, "modelo": HILL_DIRECTO, "hiper": "{}", "umbral": umbral_hill})
     prevalencia = float((tr["subida_mbps"] >= REFERENCIA_SUBIDA).mean())
     registrar(MEDICIONES, SIN_ENTRADAS, MEDIANA, 0, np.full(len(te), tr["subida_mbps"].median()),
               np.full(len(te), prevalencia), 0.5)
@@ -359,7 +377,7 @@ def intervalos(reales: pd.DataFrame, t: pd.DataFrame, n: int = BOOTSTRAP) -> dic
         return fila
 
     esquemas = sorted({c[0] for c in muestras})
-    entre, bases, penalizacion, aporte, ponderacion = [], [], [], [], []
+    entre, bases, penalizacion, aporte, ponderacion, perceptron = [], [], [], [], [], []
     for esquema in esquemas:
         for regimen in (SINTETICOS, MEDICIONES):
             for configuracion in (SIN_COORDENADAS, REFERENCIA):
@@ -370,6 +388,9 @@ def intervalos(reales: pd.DataFrame, t: pd.DataFrame, n: int = BOOTSTRAP) -> dic
                     entre.append({"esquema": esquema, "regimen": regimen, "configuracion": configuracion,
                                   "frente_a": otro,
                                   **diferencia(bosque, (esquema, regimen, configuracion, otro))})
+                perceptron.append({"esquema": esquema, "regimen": regimen, "configuracion": configuracion,
+                                   **diferencia((esquema, regimen, configuracion, PERCEPTRON),
+                                                (esquema, regimen, configuracion, LINEA_BASE))})
             for modelo in MODELOS:
                 if (esquema, regimen, REFERENCIA, modelo) in muestras:
                     penalizacion.append({"esquema": esquema, "regimen": regimen, "modelo": modelo,
@@ -382,9 +403,8 @@ def intervalos(reales: pd.DataFrame, t: pd.DataFrame, n: int = BOOTSTRAP) -> dic
             if bosque not in muestras:
                 continue
             for nombre, clave in referencias.items():
-                # Hill conoce la posición: solo se contrasta con la configuración de referencia.
-                if nombre == HILL_DIRECTO and configuracion != REFERENCIA:
-                    continue
+                # Frente a Hill, la configuración sin coordenadas mide cuánto se pierde respecto de
+                # un modelo físico que sí conoce la posición.
                 bases.append({"esquema": esquema, "configuracion": configuracion, "frente_a": nombre,
                               **diferencia(bosque, clave)})
             for modelo in MODELOS:
@@ -397,7 +417,8 @@ def intervalos(reales: pd.DataFrame, t: pd.DataFrame, n: int = BOOTSTRAP) -> dic
                                     **diferencia((esquema, PONDERADOS, configuracion, BOSQUE), bosque)})
     return {"intervalos": pd.DataFrame(filas), "entre_modelos": pd.DataFrame(entre),
             "frente_bases": pd.DataFrame(bases), "penalizacion": pd.DataFrame(penalizacion),
-            "aporte_sinteticos": pd.DataFrame(aporte), "ponderacion": pd.DataFrame(ponderacion)}
+            "aporte_sinteticos": pd.DataFrame(aporte), "ponderacion": pd.DataFrame(ponderacion),
+            "perceptron_base": pd.DataFrame(perceptron)}
 
 
 def desglose(reales: pd.DataFrame, t: pd.DataFrame) -> pd.DataFrame:
