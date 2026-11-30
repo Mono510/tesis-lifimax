@@ -293,7 +293,9 @@ def promedios(reales: pd.DataFrame, t: pd.DataFrame) -> dict:
 def fila_metricas(y, pred, puntaje, umbral) -> dict:
     cierto = y >= REFERENCIA_SUBIDA
     clase = puntaje >= umbral
-    return {**metricas(y, pred), "AUC_PR": average_precision_score(cierto, puntaje),
+    # Sesgo: error medio con signo; positivo si el modelo sobrestima la tasa.
+    return {**metricas(y, pred), "sesgo": float(np.mean(pred - y)),
+            "AUC_PR": average_precision_score(cierto, puntaje),
             "exactitud_balanceada": balanced_accuracy_score(cierto, clase),
             "MCC": matthews_corrcoef(cierto, clase), "AUC": roc_auc_score(cierto, puntaje)}
 

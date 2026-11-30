@@ -314,9 +314,11 @@ def tabla_particiones_modelo(resumen: pd.DataFrame, modelo: str) -> str:
     for esquema in ESQUEMAS:
         for configuracion in (SIN_COORDENADAS, REFERENCIA):
             s = elegir(resumen, esquema=esquema, regimen=SINTETICOS, configuracion=configuracion, modelo=modelo)
-            filas.append([NOMBRE_ESQUEMA[esquema], configuracion.capitalize(), num(s["MAE"], 1), num(s["R2"]),
+            filas.append([NOMBRE_ESQUEMA[esquema], configuracion.capitalize(), num(s["MAE"], 1),
+                          num(s["sesgo"], 1), num(s["R2"]),
                           num(s["AUC_PR"]), num(s["exactitud_balanceada"]), num(s["MCC"])])
-    return tabular("llccccc", ["Partición", "Configuración", "MAE", "R²", "AUC-PR", "Exact. bal.", "MCC"], filas)
+    return tabular("llcccccc", ["Partición", "Configuración", "MAE", "Sesgo", "R²", "AUC-PR", "Exact. bal.",
+                                "MCC"], filas)
 
 
 def tabla_confusion_modelo(c: pd.DataFrame, modelo: str) -> str:
