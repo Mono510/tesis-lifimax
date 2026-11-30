@@ -273,8 +273,8 @@ def tabla_entre_modelos(t: pd.DataFrame) -> str:
         s, lambda r: f"{NOMBRE_ESQUEMA[r['esquema']]}, {r['configuracion']}, frente a {r['frente_a']}"))
 
 
-def tabla_aporte(t: pd.DataFrame) -> str:
-    s = por_esquema(t[t["modelo"] == MODELO_SELECCIONADO])
+def tabla_aporte(t: pd.DataFrame, modelo: str = MODELO_SELECCIONADO) -> str:
+    s = por_esquema(t[t["modelo"] == modelo])
     return tabular("lcccccc", ["Partición y configuración"] + ENCABEZADO_DIF, filas_diferencia(
         s, lambda r: f"{NOMBRE_ESQUEMA[r['esquema']]}, {r['configuracion']}"))
 
@@ -302,7 +302,7 @@ def tabla_frente_bases(t: pd.DataFrame) -> str:
 
 
 def tabla_perceptron_base(t: pd.DataFrame) -> str:
-    """Perceptrón menos línea base, entrenando con sintéticos, para la hipótesis H4."""
+    """Perceptrón (o proceso gaussiano) menos línea base, entrenando con sintéticos, para la hipótesis H4."""
     s = por_esquema(t[t["regimen"] == SINTETICOS])
     return tabular("lcccccc", ["Partición y configuración"] + ENCABEZADO_DIF, filas_diferencia(
         s, lambda r: f"{NOMBRE_ESQUEMA[r['esquema']]}, {r['configuracion']}"))
@@ -406,10 +406,12 @@ def generar_tablas(carac: dict, retencion, incerteza: dict, distribuciones, comp
     escribir("penalizacion", tabla_penalizacion(comparacion["penalizacion"]))
     escribir("entre_modelos", tabla_entre_modelos(comparacion["entre_modelos"]))
     escribir("aporte", tabla_aporte(comparacion["aporte_sinteticos"]))
+    escribir("aporte_gaussiano", tabla_aporte(comparacion["aporte_sinteticos"], PROCESO_GAUSSIANO))
     escribir("ponderacion", tabla_ponderacion(comparacion["ponderacion"]))
     escribir("bases", tabla_bases(comparacion["intervalos"]))
     escribir("frente_bases", tabla_frente_bases(comparacion["frente_bases"]))
     escribir("perceptron_base", tabla_perceptron_base(comparacion["perceptron_base"]))
+    escribir("gaussiano_base", tabla_perceptron_base(comparacion["gaussiano_base"]))
     escribir("importancia", tabla_importancia(comparacion["importancia"]))
     for modelo, archivo in ARCHIVO_APRENDIZAJE.items():
         escribir(f"{archivo}_particiones", tabla_particiones_modelo(comparacion["resumen"], modelo))
