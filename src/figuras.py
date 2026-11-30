@@ -9,7 +9,8 @@ from matplotlib.ticker import FuncFormatter
 from sklearn.metrics import precision_recall_curve
 
 from .modelo_fisico import ALTURAS, HILL, HILL_FICHA, POTENCIA, ajustar_medias, formas, medias, metricas
-from .modelos import (ALTURA, CONFIGURACIONES, LINEA_BASE, MODELOS, BOSQUE, PERCEPTRON, REFERENCIA,
+from .modelos import (ALTURA, CONFIGURACIONES, LINEA_BASE, MODELOS, BOSQUE, PERCEPTRON, PROCESO_GAUSSIANO,
+                      REFERENCIA,
                       SIN_COORDENADAS, SINTETICOS)
 from .rutas import FIGURES, REFERENCIA_SUBIDA, SEMILLA
 from .sintetico import pesos_importancia, posiciones_malla, simular
@@ -18,8 +19,8 @@ from .tablas import ARCHIVO_APRENDIZAJE, NOMBRE_VARIABLE
 SERIES = {0: "#2a78d6", 72: "#eb6834", 145: "#1baf7a"}
 # Además del color, cada altura tiene su forma; la carga se marca con relleno.
 MARCA_ALTURA = {0: "o", 72: "s", 145: "D"}
-COLOR_MODELO = {LINEA_BASE: "#eb6834", BOSQUE: "#2a78d6", PERCEPTRON: "#1baf7a"}
-MARCA_MODELO = {LINEA_BASE: "s", BOSQUE: "o", PERCEPTRON: "^"}
+COLOR_MODELO = {LINEA_BASE: "#eb6834", BOSQUE: "#2a78d6", PERCEPTRON: "#1baf7a", PROCESO_GAUSSIANO: "#8a5cd1"}
+MARCA_MODELO = {LINEA_BASE: "s", BOSQUE: "o", PERCEPTRON: "^", PROCESO_GAUSSIANO: "D"}
 TINTA, TINTA_SUAVE, REJILLA = "#0b0b0b", "#52514e", "#e4e3df"
 EMPIRICO = "modelo empírico"
 ARCHIVO_MODELO = {POTENCIA: "modelo_potencia", HILL_FICHA: "modelo_hill_ficha", HILL: "modelo_hill_libre"}
@@ -218,12 +219,12 @@ def comparacion_modelos(intervalos: pd.DataFrame):
     """MAE y AUC-PR en dos paneles con su propio eje, con intervalos al 95 %."""
     t = intervalos[(intervalos["esquema"] == ALTURA) & (intervalos["regimen"] == SINTETICOS)]
     configuraciones = [SIN_COORDENADAS, REFERENCIA]
-    figura, ejes = plt.subplots(1, 2, figsize=(6.4, 2.6), sharey=True)
+    figura, ejes = plt.subplots(1, 2, figsize=(6.4, 3.0), sharey=True)
     for eje, (metrica, titulo) in zip(ejes, (("MAE", "Error absoluto medio (Mbit/s)"), ("AUC_PR", "AUC-PR"))):
         for k, modelo in enumerate(MODELOS):
             for i, configuracion in enumerate(configuraciones):
                 f = t[(t["modelo"] == modelo) & (t["configuracion"] == configuracion)].iloc[0]
-                y = i + (k - 1) * 0.22
+                y = i + (k - (len(MODELOS) - 1) / 2) * 0.18
                 eje.plot([f[f"{metrica}_bajo"], f[f"{metrica}_alto"]], [y, y], color=COLOR_MODELO[modelo],
                          lw=1.6, solid_capstyle="round")
                 eje.scatter(f[metrica], y, s=48, marker=MARCA_MODELO[modelo], color=COLOR_MODELO[modelo],
@@ -236,7 +237,7 @@ def comparacion_modelos(intervalos: pd.DataFrame):
     ejes[0].set_yticklabels([c.capitalize() for c in configuraciones])
     ejes[0].invert_yaxis()
     manejadores, etiquetas = ejes[0].get_legend_handles_labels()
-    figura.legend(manejadores, etiquetas, loc="upper center", ncol=3, fontsize=9.5, bbox_to_anchor=(0.5, 1.1))
+    figura.legend(manejadores, etiquetas, loc="upper center", ncol=2, fontsize=9.5, bbox_to_anchor=(0.5, 1.16))
     guardar(figura, "comparacion_modelos")
 
 

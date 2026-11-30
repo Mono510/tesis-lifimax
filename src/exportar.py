@@ -90,6 +90,13 @@ MODELOS = [
      "se justifica el modelo más simple con evidencia.",
      "Tiende a sobreajustar con pocos datos y es menos interpretable.",
      "Comparado, Fase 5"),
+    ("Proceso gaussiano", "Método de núcleo (kriging)",
+     "Comparar con el método de referencia para interpolar en el espacio y construir mapas de radio.",
+     "Funciona con pocos datos, entrega la incertidumbre de cada predicción y es el estándar en "
+     "mapas de radio y posicionamiento por luz visible.",
+     "Lejos de los datos vuelve a la media, y su costo crece con el cubo de las filas: con "
+     "sintéticos entrena con una submuestra de 1.000.",
+     "Comparado, Fase 5"),
     ("Configuración sin coordenadas", "Conjunto de entradas",
      "Estimar sin conocer la posición del receptor.",
      "Es la pregunta de investigación: usa iluminancia, latencia y carga. Comparada con la "
@@ -326,6 +333,7 @@ def exportar(reales, sinteticos, sim, carac, retencion, incerteza, distribucione
         ("Bosque aleatorio menos cada modelo", comparacion["entre_modelos"]),
         ("Bosque aleatorio menos los predictores sin aprendizaje", comparacion["frente_bases"]),
         ("Perceptrón menos línea base", comparacion["perceptron_base"]),
+        ("Proceso gaussiano menos línea base", comparacion["gaussiano_base"]),
         ("Hiperparámetros elegidos por el ciclo interno", comparacion["hiperparametros"]),
         ("Costo computacional e interpretabilidad", comparacion["costo"]),
     ])

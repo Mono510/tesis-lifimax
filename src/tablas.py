@@ -4,12 +4,12 @@ import pandas as pd
 
 from .modelo_fisico import ALTURA_RETENIDA, ALTURAS, HILL, HILL_FICHA, POTENCIA
 from .modelos import (ALTURA, ANILLO, BOSQUE, CONFIGURACIONES, ESQUEMAS, HILL_DIRECTO, LINEA_BASE, MEDIANA,
-                      MEDICIONES, MODELO_SELECCIONADO, MODELOS, PERCEPTRON, POSICION, PUNTO_ALTURA, REFERENCIA,
+                      MEDICIONES, MODELO_SELECCIONADO, MODELOS, PERCEPTRON, POSICION, PROCESO_GAUSSIANO, PUNTO_ALTURA, REFERENCIA,
                       SIN_COORDENADAS, SIN_ENTRADAS, SINTETICOS)
 from .rutas import SMAX_FICHA, TABLAS
 
 ARCHIVO_APRENDIZAJE = {LINEA_BASE: "aprendizaje_linea_base", BOSQUE: "aprendizaje_bosque",
-                       PERCEPTRON: "aprendizaje_perceptron"}
+                       PERCEPTRON: "aprendizaje_perceptron", PROCESO_GAUSSIANO: "aprendizaje_proceso_gaussiano"}
 
 AVISO = "% Generado por src/tablas.py. No editar a mano."
 NOMBRE_ESQUEMA = {PUNTO_ALTURA: "Punto-altura", ALTURA: "Altura", POSICION: "Posición", ANILLO: "Anillo"}

@@ -3,8 +3,9 @@
 \toprule
 Modelo & Entrenamiento (s) & Predicción (ms por 1.000) & Interpretabilidad \\
 \midrule
-Línea base & 0,02 & 0,7 & Alta: cada coeficiente se lee directamente. \\
-Bosque aleatorio & 0,98 & 36,0 & Media: permite medir la importancia de cada variable. \\
-Perceptrón multicapa & 2,43 & 1,0 & Baja: solo se interpreta con técnicas externas. \\
+Línea base & 0,01 & 0,5 & Alta: cada coeficiente se lee directamente. \\
+Bosque aleatorio & 0,62 & 24,8 & Media: permite medir la importancia de cada variable. \\
+Perceptrón multicapa & 1,12 & 0,7 & Baja: solo se interpreta con técnicas externas. \\
+Proceso gaussiano & 16,07 & 41,0 & Media: sus escalas de longitud indican el peso de cada variable, y entrega incertidumbre. \\
 \bottomrule
 \end{tabular}

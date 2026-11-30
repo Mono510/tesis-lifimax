@@ -20,12 +20,18 @@ los sorteos sintéticos. Hay solo 11 casos positivos, así que los intervalos re
 punto-altura y son los que deciden si una diferencia es real.
 """
 import time
+import warnings
 import zlib
 
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
+from scipy.stats import norm
+from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.exceptions import ConvergenceWarning
+from sklearn.gaussian_process import GaussianProcessRegressor
+from sklearn.gaussian_process.kernels import RBF, ConstantKernel, Matern, RationalQuadratic, WhiteKernel
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.metrics import (average_precision_score, balanced_accuracy_score, matthews_corrcoef,
                              roc_auc_score)
@@ -39,7 +45,9 @@ from .rutas import REFERENCIA_SUBIDA, SEMILLA
 from .sintetico import N_FILAS, pesos_importancia, posiciones_continuas, simular
 
 LINEA_BASE, BOSQUE, PERCEPTRON = "línea base", "bosque aleatorio", "perceptrón multicapa"
-MODELOS = (LINEA_BASE, BOSQUE, PERCEPTRON)
+PROCESO_GAUSSIANO = "proceso gaussiano"
+# El proceso gaussiano va al final: así las semillas y permutaciones de los otros no cambian.
+MODELOS = (LINEA_BASE, BOSQUE, PERCEPTRON, PROCESO_GAUSSIANO)
 MODELO_SELECCIONADO = BOSQUE
 # Referencias sin aprendizaje: el modelo físico calibrado en el pliegue y la mediana.
 HILL_DIRECTO, MEDIANA = "Hill directo", "mediana"
@@ -64,17 +72,22 @@ PLIEGUES = 5
 PLIEGUES_INTERNOS = 3
 ARBOLES, ARBOLES_INTERNOS = 300, 60
 FILAS_CICLO_INTERNO = 800
+# El proceso gaussiano exacto crece con el cubo de las filas: con más, entrena con una submuestra.
+FILAS_GP = 1000
 UMBRALES = np.round(np.arange(0.05, 0.951, 0.05), 2)
 GRILLAS = {
     LINEA_BASE: [{}],
     # Hoja mínima como fracción: 20, 50 y 100 filas con 4.000 sintéticos.
     BOSQUE: [{"min_samples_leaf": h} for h in (0.005, 0.0125, 0.025)],
     PERCEPTRON: [{"hidden_layer_sizes": c, "alpha": a} for c in ((8,), (16,)) for a in (0.01, 0.1, 1.0)],
+    # La grilla elige la familia del núcleo; sus escalas se ajustan por máxima verosimilitud.
+    PROCESO_GAUSSIANO: [{"nucleo": n} for n in ("rbf", "matern", "cuadrático racional")],
 }
 INTERPRETABILIDAD = {
     LINEA_BASE: "Alta: cada coeficiente se lee directamente.",
     BOSQUE: "Media: permite medir la importancia de cada variable.",
     PERCEPTRON: "Baja: solo se interpreta con técnicas externas.",
+    PROCESO_GAUSSIANO: "Media: sus escalas de longitud indican el peso de cada variable, y entrega incertidumbre.",
 }
 METRICAS = ("R2", "MAE", "AUC_PR", "MCC")
 LLAVE = ["esquema", "regimen", "configuracion", "modelo"]
@@ -82,6 +95,56 @@ LLAVE = ["esquema", "regimen", "configuracion", "modelo"]
 
 def grupos_punto_altura(reales: pd.DataFrame) -> np.ndarray:
     return (reales["punto"].astype(str) + "-" + reales["altura_cm"].astype(str)).values
+
+
+class ProcesoGaussiano(BaseEstimator, RegressorMixin):
+    """Regresión con proceso gaussiano (kriging) sobre entradas estandarizadas.
+
+    El núcleo es una constante por un núcleo estacionario más ruido blanco. RBF y Matérn
+    (nu = 1,5) tienen una escala de longitud por variable; el cuadrático racional, una sola.
+    Con más de FILAS_GP filas entrena con una submuestra aleatoria, proporcional a los pesos
+    si los hay. La probabilidad de superar la referencia sale de la distribución predictiva,
+    que incluye el ruido: P(Y >= 50) = 1 - Phi((50 - media) / desviación).
+    """
+
+    def __init__(self, nucleo: str = "rbf", filas: int = FILAS_GP, random_state=None):
+        self.nucleo = nucleo
+        self.filas = filas
+        self.random_state = random_state
+
+    def _nucleo(self, dimension: int):
+        if self.nucleo == "rbf":
+            base = RBF(np.ones(dimension), (1e-2, 1e3))
+        elif self.nucleo == "matern":
+            base = Matern(np.ones(dimension), (1e-2, 1e3), nu=1.5)
+        else:
+            base = RationalQuadratic(1.0, 1.0, length_scale_bounds=(1e-2, 1e3))
+        return ConstantKernel(1.0, (1e-2, 1e2)) * base + WhiteKernel(0.1, (1e-5, 1e1))
+
+    def fit(self, X, y, sample_weight=None):
+        X, y = np.asarray(X, dtype=float), np.asarray(y, dtype=float)
+        uniformes = sample_weight is None or np.ptp(sample_weight) == 0
+        if len(X) > self.filas:
+            probabilidad = None if uniformes else sample_weight / sample_weight.sum()
+            indice = np.random.default_rng(self.random_state).choice(len(X), self.filas, replace=False,
+                                                                     p=probabilidad)
+            X, y = X[indice], y[indice]
+        elif not uniformes:
+            raise ValueError("El proceso gaussiano no admite pesos distintos sin submuestrear.")
+        self.gp_ = GaussianProcessRegressor(self._nucleo(X.shape[1]), normalize_y=True,
+                                            random_state=self.random_state)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            self.gp_.fit(X, y)
+        return self
+
+    def predict(self, X):
+        return self.gp_.predict(np.asarray(X, dtype=float))
+
+    def predict_proba(self, X):
+        media, desviacion = self.gp_.predict(np.asarray(X, dtype=float), return_std=True)
+        p = norm.sf((REFERENCIA_SUBIDA - media) / np.maximum(desviacion, 1e-9))
+        return np.column_stack([1 - p, p])
 
 
 def tubo(estimador, escalar: bool = True) -> Pipeline:
@@ -92,6 +155,10 @@ def tubo(estimador, escalar: bool = True) -> Pipeline:
 def construir(modelo: str, n: int, semilla: int, hiper: dict, arboles: int = ARBOLES) -> tuple:
     if modelo == LINEA_BASE:
         return tubo(LinearRegression()), tubo(LogisticRegression(max_iter=2000))
+    if modelo == PROCESO_GAUSSIANO:
+        # Un solo estimador hace la regresión y da la probabilidad de clase.
+        proceso = tubo(ProcesoGaussiano(random_state=semilla, **hiper))
+        return proceso, proceso
     if modelo == BOSQUE:
         comunes = dict(n_estimators=arboles, random_state=semilla, n_jobs=-1, **hiper)
         return (tubo(RandomForestRegressor(**comunes), escalar=False),
@@ -113,6 +180,8 @@ def entrenar(modelo: str, columnas, base: pd.DataFrame, pesos, semilla: int, hip
     y = base["subida_mbps"].values
     clase = y >= REFERENCIA_SUBIDA
     regresor.fit(base[columnas], y, modelo__sample_weight=pesos)
+    if modelo == PROCESO_GAUSSIANO:
+        return regresor, regresor
     if clase.min() == clase.max():
         return regresor, float(clase[0])
     clasificador.fit(base[columnas], clase, modelo__sample_weight=pesos * peso_de_clase(clase))
@@ -169,14 +238,19 @@ def elegir_umbral(modelo: str, columnas, base: pd.DataFrame, pesos, semilla: int
     empates se elige el umbral más cercano a 0,5.
     """
     base, pesos, pliegues = ciclo_interno(base, pesos, semilla, grupos)
-    cierto = base["subida_mbps"].values >= REFERENCIA_SUBIDA
+    y = base["subida_mbps"].values
+    cierto = y >= REFERENCIA_SUBIDA
     puntaje = np.full(len(base), np.nan)
     for tr, va in pliegues:
         if cierto[tr].min() == cierto[tr].max():
             continue
         _, clasificador = construir(modelo, len(tr), semilla, hiper, arboles=ARBOLES_INTERNOS)
-        clasificador.fit(base.iloc[tr][columnas], cierto[tr],
-                         modelo__sample_weight=pesos[tr] * peso_de_clase(cierto[tr]))
+        if modelo == PROCESO_GAUSSIANO:
+            # Su probabilidad viene de la regresión, así que se ajusta con la tasa y no con la clase.
+            clasificador.fit(base.iloc[tr][columnas], y[tr], modelo__sample_weight=pesos[tr])
+        else:
+            clasificador.fit(base.iloc[tr][columnas], cierto[tr],
+                             modelo__sample_weight=pesos[tr] * peso_de_clase(cierto[tr]))
         puntaje[va] = clasificador.predict_proba(base.iloc[va][columnas])[:, 1]
     ok = ~np.isnan(puntaje)
     if ok.sum() == 0 or cierto[ok].min() == cierto[ok].max():
@@ -379,20 +453,23 @@ def intervalos(reales: pd.DataFrame, t: pd.DataFrame, n: int = BOOTSTRAP) -> dic
         return fila
 
     esquemas = sorted({c[0] for c in muestras})
-    entre, bases, penalizacion, aporte, ponderacion, perceptron = [], [], [], [], [], []
+    entre, bases, penalizacion, aporte, ponderacion, perceptron, gaussiano = [], [], [], [], [], [], []
     for esquema in esquemas:
         for regimen in (SINTETICOS, MEDICIONES):
             for configuracion in (SIN_COORDENADAS, REFERENCIA):
                 bosque = (esquema, regimen, configuracion, BOSQUE)
                 if bosque not in muestras:
                     continue
-                for otro in (LINEA_BASE, PERCEPTRON):
+                for otro in (LINEA_BASE, PERCEPTRON, PROCESO_GAUSSIANO):
                     entre.append({"esquema": esquema, "regimen": regimen, "configuracion": configuracion,
                                   "frente_a": otro,
                                   **diferencia(bosque, (esquema, regimen, configuracion, otro))})
                 perceptron.append({"esquema": esquema, "regimen": regimen, "configuracion": configuracion,
                                    **diferencia((esquema, regimen, configuracion, PERCEPTRON),
                                                 (esquema, regimen, configuracion, LINEA_BASE))})
+                gaussiano.append({"esquema": esquema, "regimen": regimen, "configuracion": configuracion,
+                                  **diferencia((esquema, regimen, configuracion, PROCESO_GAUSSIANO),
+                                               (esquema, regimen, configuracion, LINEA_BASE))})
             for modelo in MODELOS:
                 if (esquema, regimen, REFERENCIA, modelo) in muestras:
                     penalizacion.append({"esquema": esquema, "regimen": regimen, "modelo": modelo,
@@ -420,7 +497,7 @@ def intervalos(reales: pd.DataFrame, t: pd.DataFrame, n: int = BOOTSTRAP) -> dic
     return {"intervalos": pd.DataFrame(filas), "entre_modelos": pd.DataFrame(entre),
             "frente_bases": pd.DataFrame(bases), "penalizacion": pd.DataFrame(penalizacion),
             "aporte_sinteticos": pd.DataFrame(aporte), "ponderacion": pd.DataFrame(ponderacion),
-            "perceptron_base": pd.DataFrame(perceptron)}
+            "perceptron_base": pd.DataFrame(perceptron), "gaussiano_base": pd.DataFrame(gaussiano)}
 
 
 def desglose(reales: pd.DataFrame, t: pd.DataFrame) -> pd.DataFrame:

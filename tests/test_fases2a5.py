@@ -13,7 +13,7 @@ from src.modelo_fisico import (ALTURA_RETENIDA, HILL, HILL_FICHA, POTENCIA, TASA
 from sklearn.metrics import average_precision_score
 
 from src.modelos import (ALTURA, ANILLO, BASES, BOSQUE, HILL_DIRECTO, METRICAS, MODELOS, PONDERADOS, POSICION,
-                         PUNTO_ALTURA, REFERENCIA, SIN_COORDENADAS, SINTETICOS, UMBRALES, comparar,
+                         PROCESO_GAUSSIANO, PUNTO_ALTURA, REFERENCIA, entrenar, predecir_modelo, SIN_COORDENADAS, SINTETICOS, UMBRALES, comparar,
                          grupos_punto_altura, particiones, precision_promedio, remuestreos)
 from src.rutas import DATASET, SMAX_FICHA
 from src.sintetico import comparar_distribuciones, generar, pesos_importancia
@@ -172,6 +172,20 @@ def test_diferencia_puntual(comparacion):
     fila = comparacion["penalizacion"].query("regimen == @SINTETICOS and modelo == @BOSQUE").iloc[0]
     esperado = i.loc[(SINTETICOS, REFERENCIA, BOSQUE), "MAE"] - i.loc[(SINTETICOS, SIN_COORDENADAS, BOSQUE), "MAE"]
     assert fila["dif_MAE"] == pytest.approx(esperado)
+
+
+def test_proceso_gaussiano(base):
+    """Entrena con pocas filas sin submuestrear, y su probabilidad es coherente con la media."""
+    tr, te = base[base["altura_cm"] < ALTURA_RETENIDA], base[base["altura_cm"] == ALTURA_RETENIDA]
+    columnas = ["lux", "latencia_ms", "usuarios"]
+    regresor, clasificador = entrenar(PROCESO_GAUSSIANO, columnas, tr, np.ones(len(tr)), 1, {"nucleo": "matern"})
+    pred, p = predecir_modelo(regresor, clasificador, te, columnas)
+    assert np.isfinite(pred).all() and ((p >= 0) & (p <= 1)).all()
+    # Una media sobre la referencia implica probabilidad mayor que 0,5, y al revés.
+    assert ((pred >= 50) == (p >= 0.5)).all()
+    with pytest.raises(ValueError):
+        pesos = np.r_[np.ones(len(tr) - 1), 2.0]
+        entrenar(PROCESO_GAUSSIANO, columnas, tr, pesos, 1, {"nucleo": "rbf"})
 
 
 def test_precision_promedio_con_empates():
